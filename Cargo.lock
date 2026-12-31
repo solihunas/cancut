@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "cancut"
-version = "0.5.4-beta3"
+version = "0.5.4-beta4"
 dependencies = [
  "anyhow",
  "bytemuck",
