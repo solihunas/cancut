@@ -290,7 +290,7 @@ pub enum Command {
     SetClip { clip: u64, set: ClipPatch },
     SetText { clip: u64, set: TextPatch },
     SetTransition { clip: u64, #[serde(default)] kind: Option<TransitionKind>, #[serde(default)] duration: Option<f64> },
-    SetKeyframe { clip: u64, prop: Prop, at: f64, value: f32, #[serde(default)] ease: Ease },
+    SetKeyframe { clip: u64, prop: Prop, at: f64, value: f32, #[serde(default)] ease: Ease, #[serde(default, skip_serializing_if = "Option::is_none")] bezier: Option<Bezier> },
     RemoveKeyframe { clip: u64, prop: Prop, #[serde(default)] at: Option<f64> },
     AddTracker { clip: u64, name: String, samples: Vec<TrackSample> },
     RemoveTracker { clip: u64, tracker: u64 },
@@ -300,6 +300,8 @@ pub enum Command {
     SetTrack { track: u64, #[serde(default)] name: Option<String>, #[serde(default)] muted: Option<bool>, #[serde(default)] hidden: Option<bool>, #[serde(default)] locked: Option<bool> },
     SetCanvas { #[serde(default)] ratio: Option<Ratio>, #[serde(default)] follow: Option<bool>, #[serde(default)] fps: Option<u32>, #[serde(default)] background: Option<[u8; 3]>, #[serde(default)] background_blur: Option<f32> },
     /// Lapisan penyesuaian di atas semua klip pada rentang waktu itu.
+    /// Nyalakan atau matikan outro logo. Hanya untuk pengguna: sengaja tidak ada di `AGENT_COMMANDS`.
+    SetOutro { outro: Option<crate::outro::Outro> },
     AddAdjustment { #[serde(default)] start: f64, #[serde(default = "d_text")] duration: f64, #[serde(default)] set: Box<ClipPatch> },
     /// Ganti semua keyframe satu properti: (detik timeline, nilai).
     SetKeys { clip: u64, prop: Prop, keys: Vec<(f64, f32)>, #[serde(default)] ease: Ease },
@@ -352,7 +354,7 @@ pub const AGENT_COMMANDS: &[(&str, &str, &str)] = &[
     ("add_beats", "Cari ketukan musik di sebuah klip dan jadikan penanda timeline.", r#"{"cmd":"add_beats","clip":10}"#),
     ("cut_to_beat", "Pendekkan klip-klip di satu track agar pergantiannya jatuh di penanda ketukan (jalankan add_beats dulu).", r#"{"cmd":"cut_to_beat","track":1}"#),
     ("duck", "Kecilkan musik saat ada ucapan di klip lain. level = volume saat ada ucapan (0..1).", r#"{"cmd":"duck","clip":10,"level":0.25}"#),
-    ("set_keyframe", "Animasikan x, y, scale, rotation, opacity, volume, atau warna (exposure, brightness, contrast, saturation, temperature, tint, hue) pada waktu timeline `at`. ease: linear, smooth, in, out, cubic, bounce, back, elastic, hold.", r#"{"cmd":"set_keyframe","clip":7,"prop":"scale","at":0,"value":1.0}"#),
+    ("set_keyframe", "Animasikan x, y, scale, rotation, opacity, volume, atau warna (exposure, brightness, contrast, saturation, temperature, tint, hue) pada waktu timeline `at`. ease: linear, smooth, in, out, cubic, bounce, back, elastic, hold. Kurva bebas (opsional, menggantikan ease): bezier [x1,y1,x2,y2], x 0..1, y -1..2.", r#"{"cmd":"set_keyframe","clip":7,"prop":"scale","at":0,"value":1.0}"#),
     ("remove_keyframe", "Hapus keyframe satu properti pada waktu timeline `at`. Tanpa at: semua keyframe properti itu.", r#"{"cmd":"remove_keyframe","clip":7,"prop":"scale","at":2.0}"#),
     ("ungroup", "Urai klip gabungan kembali menjadi klip-klip asalnya.", r#"{"cmd":"ungroup","clip":7}"#),
     ("duplicate_clip", "Gandakan klip; salinannya tepat setelah klip asal.", r#"{"cmd":"duplicate_clip","clip":7}"#),
@@ -615,6 +617,7 @@ pub fn label(c: &Command) -> String {
         DeleteTrack { .. } => "Hapus track",
         SetTrack { .. } => "Ubah track",
         SetCanvas { .. } => "Ubah kanvas",
+        SetOutro { .. } => "Atur outro",
         AddAdjustment { .. } => "Tambah lapisan penyesuaian",
         SetKeys { .. } => "Pasang keyframe",
         SetMarkers { .. } => "Ubah penanda",
@@ -1451,7 +1454,8 @@ fn run(p: &mut Project, cmd: &Command, sv: &dyn Services) -> Result<Value> {
             };
             Ok(Value::Null)
         }
-        SetKeyframe { clip, prop, at, value, ease } => {
+        SetKeyframe { clip, prop, at, value, ease, bezier } => {
+            let bezier = bezier.map(Bezier::sanitized);
             let at = time(*at)?;
             let frame = p.frame_ticks();
             let c = need(p, *clip)?;
@@ -1462,9 +1466,9 @@ fn run(p: &mut Project, cmd: &Command, sv: &dyn Services) -> Result<Value> {
             match keys.iter_mut().find(|k| (k.t - t).abs() < frame / 2) {
                 Some(k) => {
                     k.v = v;
-                    k.ease = *ease;
+                    (k.ease, k.bezier) = (*ease, bezier);
                 }
-                None => keys.push(Key { t, v, ease: *ease }),
+                None => keys.push(Key { t, v, ease: *ease, bezier }),
             }
             keys.sort_by_key(|k| k.t);
             Ok(Value::Null)
@@ -1563,6 +1567,10 @@ fn run(p: &mut Project, cmd: &Command, sv: &dyn Services) -> Result<Value> {
             p.background = background.unwrap_or(p.background);
             Ok(Value::Null)
         }
+        SetOutro { outro } => {
+            p.outro = outro.map(|o| o.sanitized());
+            Ok(Value::Null)
+        }
         AddAdjustment { start, duration, set } => {
             let id = p.new_id();
             let c = Clip::new(id, Content::Adjust, time(*start)?.max(0), 0, time(*duration)?.max(MIN_CLIP));
@@ -1582,7 +1590,7 @@ fn run(p: &mut Project, cmd: &Command, sv: &dyn Services) -> Result<Value> {
             let mut v = vec![];
             let c = need(p, *clip)?;
             for (at, val) in keys {
-                v.push(Key { t: (time(*at)? - c.start).clamp(0, c.duration()), v: num(*val, prop.range().0, prop.range().1, "Nilai keyframe")?, ease: *ease });
+                v.push(Key { t: (time(*at)? - c.start).clamp(0, c.duration()), v: num(*val, prop.range().0, prop.range().1, "Nilai keyframe")?, ease: *ease, bezier: None });
             }
             v.sort_by_key(|k| k.t);
             v.dedup_by_key(|k| k.t);
@@ -1677,10 +1685,10 @@ fn run(p: &mut Project, cmd: &Command, sv: &dyn Services) -> Result<Value> {
             let (full, ramp) = (music.volume, TPS * 3 / 10);
             let c = need(p, *clip)?;
             let d = c.duration();
-            let mut keys = vec![Key { t: 0, v: full, ease: Ease::Smooth }];
+            let mut keys = vec![Key { t: 0, v: full, ease: Ease::Smooth, bezier: None }];
             for (a, b) in &v {
                 for (t, v) in [(a - ramp, full), (*a, full * level), (*b, full * level), (b + ramp, full)] {
-                    keys.push(Key { t: (t - c.start).clamp(0, d), v, ease: Ease::Smooth });
+                    keys.push(Key { t: (t - c.start).clamp(0, d), v, ease: Ease::Smooth, bezier: None });
                 }
             }
             keys.sort_by_key(|k| k.t);

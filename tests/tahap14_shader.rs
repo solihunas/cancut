@@ -94,7 +94,7 @@ fn adegan() -> Vec<(String, Project, f64)> {
     }
     tambah("buram gerak", &|c| {
         c.motion_blur = 0.8;
-        c.keys.insert(Prop::X, vec![Key { t: 0, v: -0.4, ease: Default::default() }, Key { t: ticks(2.0), v: 0.4, ease: Default::default() }]);
+        c.keys.insert(Prop::X, vec![Key { t: 0, v: -0.4, ease: Default::default(), bezier: None }, Key { t: ticks(2.0), v: 0.4, ease: Default::default(), bezier: None }]);
     });
     tambah("latar kecil", &|c| c.transform.scale = 0.5);
     {

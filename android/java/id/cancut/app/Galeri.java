@@ -283,6 +283,11 @@ public class Galeri extends Activity {
         redup = terang ? 0xFF5C626B : 0xFF9A9EA6;
         aksen = terang ? 0xFF0A7480 : 0xFF2CC6D4;
         diAksen = terang ? 0xFFFFFFFF : 0xFF03191C;
+        String[] pilihanAksen = String.valueOf(getIntent().getStringExtra("aksen")).split(" ");
+        if (pilihanAksen.length == 2) {
+            aksen = (int) Long.parseLong(pilihanAksen[0], 16);
+            diAksen = (int) Long.parseLong(pilihanAksen[1], 16);
+        }
         // Latar galeri sampai ke balik bilah sistem.
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);

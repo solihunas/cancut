@@ -178,7 +178,10 @@ impl App {
     pub(crate) fn place_audio(&mut self, v: Vec<(Ticks, Media)>) {
         let key = Some(format!("audio-baru-{}", self.editor.lock().unwrap().revision));
         let mut ids = vec![];
+        // Suara baru tidak pernah ditaruh di dalam outro.
+        let batas = if self.p.outro.is_some() { self.p.duration() } else { Ticks::MAX };
         for (at, m) in v {
+            let at = at.min(batas);
             self.lib.asset(&m);
             let Some(id) = self.run_merged(Command::AddMedia { media: m }, key.clone()).and_then(|v| v["media"].as_u64()) else { break };
             ids.extend(self.run_merged(Command::AddClip { media: id, track: None, start: Some(secs(at)), src_in: None, src_out: None }, key.clone()).and_then(|v| v["clip"].as_u64()));
@@ -312,7 +315,7 @@ impl App {
         self.save_still_to(f);
     }
     pub fn save_still_to(&mut self, f: PathBuf) {
-        let (p, at) = (self.p.clone(), self.playhead.min(self.p.duration() - 1));
+        let (p, at) = (self.tayang.clone(), self.playhead.min(self.tayang.duration() - 1));
         self.background(
             "Menyimpan gambar".into(),
             move |l, j| {

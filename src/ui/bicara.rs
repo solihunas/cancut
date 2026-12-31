@@ -1,6 +1,7 @@
 //! Bagian "Teks jadi suara": memilih siapa yang membacakan, dan langkah-langkah memakai suara Gemini.
-use super::theme::{bold, icon_btn, modal, pal, wide};
-use super::{App, Msg};
+use super::ponsel::Sheet;
+use super::theme::{bold, icon_btn, modal, pal, segments, wide};
+use super::{App, Msg, Tab};
 use crate::gemini::{self, Gemini};
 use crate::model::Ticks;
 use crate::tts::Sumber;
@@ -65,18 +66,38 @@ impl App {
         format!("gemini {} {}", self.suara_gemini(), self.gaya_gemini().0)
     }
 
+    /// Suara perangkat atau Gemini; mengembalikan benar bila Gemini yang dipakai.
+    fn pilih_sumber(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut g = self.pakai_gemini();
+        if segments(ui, &[(false, &format!("Suara {}", crate::sistem::NAMA)), (true, "Suara Gemini (AI)")], &mut g) {
+            self.settings.sumber_suara = if g { "gemini" } else { "perangkat" }.into();
+            self.save_settings();
+        }
+        g
+    }
+    /// Pilihan pembaca untuk teks yang dipilih di timeline. Benar bila siap membacakan.
+    pub(super) fn pembaca_teks(&mut self, ui: &mut egui::Ui) -> bool {
+        if !self.pilih_sumber(ui) {
+            return self.voice_picker(ui);
+        }
+        if !self.ada_kunci_suara() {
+            ui.label("Suara Gemini memakai API key Google Anda sendiri.");
+            if wide(ui, true, "Pasang API key Gemini") {
+                self.tab = Tab::Audio;
+                self.sub.insert(Tab::Audio, 4);
+                self.sheet = Some(Sheet::Tools);
+            }
+            return false;
+        }
+        self.pilih_gemini(ui);
+        self.tempo_bicara(ui);
+        true
+    }
+
     pub(super) fn tab_bicara(&mut self, ui: &mut egui::Ui) {
         let c = pal(ui.ctx());
         egui::ScrollArea::vertical().id_salt("teks-jadi-suara").auto_shrink(false).show(ui, |ui| {
-            let g = self.pakai_gemini();
-            ui.horizontal(|ui| {
-                for (nilai, nama) in [("perangkat", format!("Suara {}", crate::sistem::NAMA)), ("gemini", "Gemini".into())] {
-                    if ui.selectable_label(g == (nilai == "gemini"), nama).clicked() {
-                        self.settings.sumber_suara = nilai.into();
-                        self.save_settings();
-                    }
-                }
-            });
+            let g = self.pilih_sumber(ui);
             if g {
                 if !self.ada_kunci_suara() {
                     return self.pasang_kunci(ui);

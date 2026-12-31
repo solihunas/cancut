@@ -87,6 +87,8 @@ public class Utama extends NativeActivity {
     private String jenis = "media";
     /** Tema CanCut sedang terang. */
     private boolean terang;
+    /** Warna aksen untuk tema gelap dan terang, masing-masing "aksen tulisan" dalam ARGB heksadesimal. */
+    private String[] aksen = {"", ""};
 
     // ---------- Siklus hidup ----------
 
@@ -222,6 +224,9 @@ public class Utama extends NativeActivity {
                 case "tema":
                     u.runOnUiThread(() -> u.tema(!a.isEmpty()));
                     return "";
+                case "aksen":
+                    u.runOnUiThread(() -> u.aksen = new String[] {a, b});
+                    return "";
                 case "mikrofon":
                     if (u.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         return "1";
@@ -288,7 +293,7 @@ public class Utama extends NativeActivity {
     }
 
     private void galeri() {
-        startActivityForResult(new Intent(this, Galeri.class).putExtra("jenis", jenis).putExtra("banyak", banyak).putExtra("terang", terang), GALERI);
+        startActivityForResult(new Intent(this, Galeri.class).putExtra("jenis", jenis).putExtra("banyak", banyak).putExtra("terang", terang).putExtra("aksen", aksen[terang ? 1 : 0]), GALERI);
     }
 
     /** Pemilih foto milik Android 13 ke atas: tidak butuh izin, tetapi yang dipilih harus disalin. */

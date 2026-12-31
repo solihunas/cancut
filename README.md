@@ -73,13 +73,13 @@ Swap filters while the video plays. The preview and the export are drawn by the 
 
 | | |
 |---|---|
-| ✂️ **Editing** | Multi-track timeline, speed curves, keyframes, object tracking, text-based editing |
-| 🎨 **Look** | 120 effects, 118 filters, 106 transitions, color wheels, HSL, curves, `.cube` LUTs |
+| ✂️ **Editing** | Multi-track timeline, speed curves, keyframes with custom easing curves, object tracking, text-based editing, your own accent color |
+| 🎨 **Look** | 120 effects, 118 filters, 106 transitions, color wheels, HSL, curves, `.cube` LUTs, histogram, waveform and vectorscope |
 | 💬 **Subtitles** | Speech to text on your device, 52 styles, SRT import and export |
 | 🧍 **People** | Background removal without a green screen, face retouching, auto-reframing |
 | 🎵 **Sound** | 72 tracks, 71 sound effects, voice recording, text to speech with your device's voices or Gemini (your own API key) |
 | 🤖 **AI agent** | Describe the video and let the AI you chose assemble a first cut, or give it direct edits and watch it work on the timeline |
-| 📤 **Export** | 480p to 8K, MP4 or MOV, H.264 or HEVC |
+| 📤 **Export** | 480p to 8K, MP4 or MOV, H.264 or HEVC. No watermark, and an optional CanCut end card that stays off unless you turn it on |
 
 **Not there yet:** official macOS, Linux and iOS builds (proposals for [macOS](https://github.com/thumanggors/cancut/pull/6) and [Linux](https://github.com/thumanggors/cancut/pull/23) are open), other interface languages, Google sign-in and cloud sync in the official release, team editing, and AI image or video generation.
 

@@ -197,7 +197,7 @@ impl App {
             self.card_grid(ui, v, on)
         });
         if let Some(k) = hit.inner {
-            self.apply_card(k, sel, self.playhead);
+            self.apply_card(k, sel, self.titik_isi());
         }
     }
 
@@ -259,7 +259,7 @@ impl App {
         }
         ui.label(RichText::new("Lapisan penyesuaian mengubah warna semua gambar di bawahnya, selama lapisan itu terlihat di timeline.").color(c.dim));
         if wide(ui, true, "Tambah lapisan penyesuaian") {
-            let v = self.run(Command::AddAdjustment { start: secs(self.playhead), duration: 5.0, set: Default::default() });
+            let v = self.run(Command::AddAdjustment { start: secs(self.titik_isi()), duration: 5.0, set: Default::default() });
             self.selection = v.and_then(|v| v["clip"].as_u64()).into_iter().collect();
             self.side = super::Side::Color;
         }
@@ -275,7 +275,7 @@ impl App {
         let set = ClipPatch { lut: Some(Some(Lut { path: f.to_string_lossy().into_owned(), amount: 1.0 })), ..Default::default() };
         match clip {
             Some(clip) => self.run(Command::SetClip { clip, set }),
-            None => self.run(Command::AddAdjustment { start: secs(self.playhead), duration: 5.0, set: Box::new(set) }),
+            None => self.run(Command::AddAdjustment { start: secs(self.titik_isi()), duration: 5.0, set: Box::new(set) }),
         };
     }
 

@@ -196,6 +196,9 @@ impl App {
             if icon_btn(ui, true, ic::CORNERS_OUT, "Layar penuh", "") {
                 self.set_full(ui.ctx(), true);
             }
+            // Mengisi ruang di kiri tombol putar, juga di layar sempit.
+            let ruang = bar.center().x - 30.0 - ui.cursor().left() - super::theme::finger(ui).x;
+            self.tombol_kunci(ui, Some((ruang / 2.0 - 1.0).clamp(20.0, 38.0)));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let (u, r) = {
                     let e = self.editor.lock().unwrap();

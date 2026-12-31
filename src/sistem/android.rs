@@ -300,6 +300,11 @@ pub fn busy(on: bool) {
 pub fn light_bars(on: bool) {
     let _ = minta("tema", if on { "1" } else { "" }, "");
 }
+/// Warna aksen dan tulisan di atasnya (ARGB) untuk layar galeri: tema gelap, lalu terang.
+pub fn aksen(warna: [[u32; 2]; 2]) {
+    let [g, t] = warna.map(|w| format!("{:08X} {:08X}", w[0], w[1]));
+    let _ = minta("aksen", &g, &t);
+}
 /// Layar penuh: sembunyikan bilah sistem, dan miringkan layar untuk video mendatar.
 pub fn fullscreen(on: bool, wide: bool) {
     let _ = minta("penuh", if on { "1" } else { "" }, if on && wide { "1" } else { "" });

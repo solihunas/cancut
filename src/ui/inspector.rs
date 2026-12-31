@@ -55,6 +55,8 @@ pub(super) fn note(ui: &mut egui::Ui, s: &str) {
     ui.label(RichText::new(s).color(c.dim).small());
 }
 
+/// Pilihan gerak dengan kurva yang ditarik sendiri.
+const BEBAS: &str = "Kurva bebas";
 /// Bentuk siap pakai kurva kecepatan.
 const RAMPS: [(&str, &[(f64, f64)]); 7] = [
     ("Rata", &[(0.0, 1.0), (0.25, 1.0), (0.5, 1.0), (0.75, 1.0), (1.0, 1.0)]),
@@ -140,6 +142,9 @@ impl App {
             page = page.min(items.len() - 1);
             segments(ui, &items, &mut page);
             self.page.insert(self.side, page);
+        }
+        if self.side == Side::Color {
+            self.skop(ui);
         }
         egui::ScrollArea::vertical().id_salt(("atur", self.side, page)).auto_shrink(false).show(ui, |ui| {
             super::theme::reveal(ui);
@@ -239,6 +244,10 @@ impl App {
             self.seal();
         }
         note(ui, "Latar buram mengisi tepi kosong dengan gambar klip utama.");
+        ui.separator();
+        let mut o = p.outro;
+        super::dialogs::pilih_outro(ui, &mut o);
+        self.atur_outro(o);
     }
 
     /// Slider properti dengan tombol keyframe.
@@ -254,7 +263,7 @@ impl App {
             let b = ui.add(egui::Button::new(RichText::new(ic::DIAMOND).color(col).size(13.0)).frame(false));
             b.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Keyframe {}", p.label())));
             if b.on_hover_text(if on { "Hapus keyframe di sini" } else { "Pasang keyframe di garis putar" }).clicked() {
-                self.run(if on { Command::RemoveKeyframe { clip: cl.id, prop: p, at: Some(secs(at)) } } else { Command::SetKeyframe { clip: cl.id, prop: p, at: secs(at), value: v, ease: Ease::Smooth } });
+                self.run(if on { Command::RemoveKeyframe { clip: cl.id, prop: p, at: Some(secs(at)) } } else { Command::SetKeyframe { clip: cl.id, prop: p, at: secs(at), value: v, ease: Ease::Smooth, bezier: None } });
             }
             let (ch, end) = row(ui, p.label(), &mut v, range, unit);
             if ch {
@@ -321,7 +330,7 @@ impl App {
                 if from.t != to.t {
                     commands.push(Command::RemoveKeyframe { clip: cl, prop: p, at: Some(secs(start + from.t)) });
                 }
-                commands.push(Command::SetKeyframe { clip: cl, prop: p, at: secs(start + to.t), value: to.v, ease: to.ease });
+                commands.push(Command::SetKeyframe { clip: cl, prop: p, at: secs(start + to.t), value: to.v, ease: to.ease, bezier: to.bezier });
                 Command::Batch { label: "Ubah keyframe".into(), commands, atomic: true }
             };
             if resp.dragged()
@@ -342,20 +351,38 @@ impl App {
             }
             ui.horizontal(|ui| {
                 ui.label("Gerak setelah titik");
-                let mut e = keys[i].ease;
-                egui::ComboBox::from_id_salt("cara-gerak").width(120.0).selected_text(e.label()).show_ui(ui, |ui| {
+                let lama = (keys[i].ease, keys[i].bezier);
+                let mut e = lama;
+                egui::ComboBox::from_id_salt("cara-gerak").width(120.0).selected_text(if e.1.is_some() { BEBAS } else { e.0.label() }).show_ui(ui, |ui| {
+                    // Kurva bebas dimulai dari gerak yang sedang dipakai.
+                    ui.selectable_value(&mut e, (lama.0, lama.1.or(Some(lama.0.bezier()))), BEBAS);
                     for k in Ease::ALL {
-                        ui.selectable_value(&mut e, *k, k.label());
+                        ui.selectable_value(&mut e, (*k, None), k.label());
                     }
                 });
-                if e != keys[i].ease {
-                    self.run(put(cl.id, keys[i], Key { ease: e, ..keys[i] }, cl.start));
+                if e != lama {
+                    keys[i] = Key { ease: e.0, bezier: e.1, ..keys[i] };
+                    self.run(put(cl.id, keys[i], keys[i], cl.start));
                 }
                 if keys.len() > 2 && ui.button("Pakai untuk semua").clicked() {
-                    let commands = keys.iter().map(|k| Command::SetKeyframe { clip: cl.id, prop: p, at: secs(cl.start + k.t), value: k.v, ease: e }).collect();
+                    let commands = keys.iter().map(|k| Command::SetKeyframe { clip: cl.id, prop: p, at: secs(cl.start + k.t), value: k.v, ease: e.0, bezier: e.1 }).collect();
                     self.run(Command::Batch { label: "Gerak keyframe".into(), commands, atomic: true });
                 }
             });
+            if let Some(b) = keys[i].bezier {
+                if i + 1 < keys.len() {
+                    let (baru, selesai) = super::kunci::kurva_bebas(ui, b);
+                    if baru.is_some() {
+                        self.run_merged(put(cl.id, keys[i], Key { bezier: baru, ..keys[i] }, cl.start), Some(format!("{}-bezier", cl.id)));
+                    }
+                    if selesai {
+                        self.seal();
+                    }
+                    note(ui, "Tarik dua titiknya. Garis datar = pelan, garis tegak = cepat, di atas kotak = melewati tujuan lalu kembali.");
+                } else {
+                    note(ui, "Ini titik terakhir. Pilih titik sebelumnya untuk mengatur kurvanya.");
+                }
+            }
             ui.data_mut(|d| d.insert_temp(id, (p, i)));
         });
     }
@@ -546,7 +573,7 @@ impl App {
         });
         if text && !cl.text().is_some_and(super::cards::is_sticker) {
             section(ui, "Teks jadi suara", false, |ui| {
-                let ok = self.voice_picker(ui);
+                let ok = self.pembaca_teks(ui);
                 if ui.add_enabled(ok, egui::Button::new(format!("{} Bacakan teks ini", ic::SPEAKER_HIGH))).clicked()
                     && let Some(t) = cl.text()
                 {

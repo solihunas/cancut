@@ -1262,6 +1262,34 @@ fn teks_panjang_tidak_menutup_buat_suara_di_hp() {
     until(&mut h, "suara masuk timeline", |h| h.state().p.clips().count() == 1);
 }
 
+/// Teks yang dipilih di timeline juga bisa dibacakan Gemini, dan jalan ke pemasangan kuncinya jelas.
+#[test]
+fn suara_gemini_dari_teks_yang_dipilih() {
+    unsafe { std::env::set_var("CANCUT_SUARA_GEMINI_KUNCI", format!("uji-panel-{}", std::process::id())) };
+    let d = fresh("suara-gemini-panel");
+    let mut h = start(&d);
+    let ai = ai::Ai::baru(vec![]);
+    let (_, [satu, _]) = siap_agent(&mut h, &ai);
+    h.state_mut().selection = vec![satu];
+    h.run_steps(4);
+    if h.query_by_label("Teks jadi suara").is_none() {
+        click(&mut h, "Halaman Gerak");
+    }
+    h.get_by_label("Teks jadi suara").scroll_to_me();
+    h.run_steps(8);
+    click(&mut h, "Teks jadi suara");
+    h.run_steps(20);
+    assert!(h.query_by_label_contains("Bacakan teks ini").is_some());
+    h.get_by_label("Suara Gemini (AI)").scroll_to_me();
+    h.run_steps(8);
+    click(&mut h, "Suara Gemini (AI)");
+    shot(&mut h, "96-gemini-panel-kanan");
+    assert!(egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_label_contains("Bacakan teks ini")).is_disabled(), "tanpa kunci belum bisa dibacakan");
+    click_part(&mut h, "Pasang API key Gemini");
+    shot(&mut h, "97-gemini-pasang-kunci");
+    assert!(h.query_by_label_contains("Ambil API key gratis").is_some() && h.query_by_label("Tempel").is_some());
+}
+
 /// Enam langkah suara Gemini di layar HP: buka halaman kunci, Tempel, pilih suara, pilih gaya, tulis, Buat suara.
 #[test]
 fn suara_gemini_dari_kunci_sampai_timeline() {
@@ -1292,7 +1320,7 @@ fn suara_gemini_dari_kunci_sampai_timeline() {
     click(&mut h, "Bagian Teks jadi suara");
     // Bawaannya tetap suara perangkat.
     assert!(h.query_by_label_contains("Dibacakan oleh").is_some());
-    click(&mut h, "Gemini");
+    click(&mut h, "Suara Gemini (AI)");
     shot(&mut h, "hp-60-gemini-kunci");
     assert!(h.query_by_label_contains("Ambil API key gratis").is_some() && h.query_by_label("Buat suara").is_none());
     // Tempelan yang datang tanpa menekan Tempel diabaikan.
@@ -1776,4 +1804,398 @@ fn kirim_ke_capcut_percobaan() {
     shot(&mut h, "77-capcut-jadi");
     assert_eq!(std::fs::read_dir(&r).unwrap().flatten().filter(|e| e.path().join("draft_content.json").is_file()).count(), 1);
     assert_eq!(std::fs::read(r.join("root_meta_info.json")).unwrap(), b"{}");
+}
+/// Warna aksen dipilih di Pengaturan, langsung terlihat, tersimpan, dan dipakai lagi saat dibuka ulang.
+#[test]
+fn warna_aksen_dari_pengaturan() {
+    use cancut::ui::theme::{DARK, LIGHT, pal};
+    let d = fresh("aksen");
+    // Pengaturan dari versi lama, belum punya kolom aksen.
+    std::fs::create_dir_all(d.join("data")).unwrap();
+    std::fs::write(d.join("data/settings.json"), r#"{"theme":"dark","auto_update":false}"#).unwrap();
+    let simpan = |d: &std::path::Path| serde_json::from_slice::<serde_json::Value>(&std::fs::read(d.join("data/settings.json")).unwrap()).unwrap();
+    {
+        let mut h = start(&d);
+        project_with(&mut h, &[sync_clip(640, 360, 30, 6)]);
+        let media = h.state().p.media[0].id;
+        h.state_mut().run(Command::AddClip { media, track: None, start: None, src_in: None, src_out: None });
+        h.run_steps(3);
+        assert_eq!(pal(&h.ctx).accent, DARK.accent);
+        click(&mut h, ic::GEAR);
+        shot(&mut h, "78-aksen-bawaan");
+        click(&mut h, "Aksen Ungu");
+        assert_ne!(pal(&h.ctx).accent, DARK.accent);
+        assert_eq!(simpan(&d)["aksen"], "#B06CF5");
+        shot(&mut h, "79-aksen-ungu");
+        // Warna bebas: tarik di kotak pemilih warna. Tombol salin bawaan egui memakai emoji,
+        // yang di aplikasi diambil dari huruf sistem dan di tes ini tidak ada.
+        h.ctx.set_missing_glyph_policy(eframe::egui::MissingGlyphPolicy::Tofu);
+        click(&mut h, "Warna aksen bebas");
+        h.run_steps(4);
+        shot(&mut h, "80-aksen-bebas");
+        let r = h.get_by_label("Warna aksen bebas").rect();
+        drag(&mut h, r.left_bottom() + vec2(60.0, 140.0), r.left_bottom() + vec2(200.0, 110.0));
+        let bebas = h.state().settings.aksen.clone();
+        assert!(bebas != "#B06CF5" && cancut::ui::theme::urai_aksen(&bebas).is_some(), "{bebas}");
+        assert_eq!(simpan(&d)["aksen"], bebas.as_str());
+        key(&mut h, Modifiers::NONE, Key::Escape);
+        if h.query_by_label("Aksen Jingga").is_none() {
+            click(&mut h, ic::GEAR);
+        }
+        click(&mut h, "Aksen Jingga");
+        click(&mut h, "Tutup");
+        shot(&mut h, "81-aksen-gelap");
+        click(&mut h, ic::SUN);
+        assert_ne!(pal(&h.ctx).accent, LIGHT.accent);
+        shot(&mut h, "82-aksen-terang");
+    }
+    let mut h = start_sized(&d, vec2(412.0, 892.0), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+    assert_eq!((h.state().settings.aksen.as_str(), h.state().settings.theme.as_str()), ("#F58A3C", "light"));
+    // Alat tes memasang tema gelapnya sendiri sesudah aplikasi dibuat.
+    h.ctx.set_theme(eframe::egui::Theme::Light);
+    h.run_steps(2);
+    let jingga = pal(&h.ctx).accent;
+    assert_ne!(jingga, LIGHT.accent);
+    h.state_mut().show_settings = true;
+    h.run_steps(4);
+    shot(&mut h, "hp-aksen");
+    let layar = h.ctx.content_rect();
+    for (nama, _) in cancut::ui::theme::AKSEN {
+        assert!(layar.contains_rect(h.get_by_label(&format!("Aksen {nama}")).rect()), "{nama} keluar layar");
+    }
+    click(&mut h, "Aksen Toska");
+    assert_eq!(pal(&h.ctx).accent, LIGHT.accent);
+    assert_eq!(simpan(&d)["aksen"], "");
+}
+/// Keyframe tanpa membuka menu: pasang, geser, lompat, hapus, lalu kurva bebas yang ditarik.
+/// Letak kotak di pratinjau dibandingkan dengan video hasil ekspornya.
+#[test]
+fn keyframe_mudah_dan_kurva_bebas() {
+    let d = fresh("keyframe");
+    let mut h = start(&d);
+    project_with(&mut h, &[color_clip("0x202020", 640, 360, 2.0), color_clip("0x00FF00", 640, 360, 2.0)]);
+    let (dasar, hijau) = (h.state().p.media[0].id, h.state().p.media[1].id);
+    let lakukan = |h: &mut H, j: serde_json::Value| h.state_mut().editor.lock().unwrap().apply(&serde_json::from_value(j).unwrap(), &cancut::commands::NoServices).unwrap();
+    lakukan(&mut h, serde_json::json!({"cmd":"add_clip","media":dasar,"start":0}));
+    let v2 = lakukan(&mut h, serde_json::json!({"cmd":"add_track","kind":"video"}))["track"].as_u64().unwrap();
+    let k = lakukan(&mut h, serde_json::json!({"cmd":"add_clip","media":hijau,"track":v2,"start":0}))["clip"].as_u64().unwrap();
+    lakukan(&mut h, serde_json::json!({"cmd":"set_clip","clip":k,"set":{"scale":0.2,"x":-0.3}}));
+    h.run_steps(3);
+    let klip = move |h: &H| h.state().p.clip(k).unwrap().clone();
+    // Tanpa klip terpilih: ada penjelasannya, dan proyek tidak berubah.
+    h.state_mut().selection.clear();
+    h.run_steps(2);
+    click(&mut h, "Pasang keyframe");
+    assert!(h.query_all_by_label_contains("Pilih dulu klip").count() > 0);
+    h.state_mut().selection = vec![k];
+    h.state_mut().seek(0);
+    h.run_steps(2);
+    click(&mut h, "Pasang keyframe");
+    assert_eq!(klip(&h).keys.len(), 5);
+    // Geser garis putar, tarik kotaknya di pratinjau: keyframe kedua muncul sendiri.
+    h.state_mut().seek(ticks(1.5));
+    h.run_steps(3);
+    let r = h.get_by_label("Pratinjau").rect();
+    drag(&mut h, r.center() - vec2(r.width() * 0.3, 0.0), r.center() + vec2(r.width() * 0.3, 0.0));
+    let x = klip(&h).keys[&Prop::X].clone();
+    assert!(x.len() == 2 && (x[1].v - 0.3).abs() < 0.03, "{x:?}");
+    // Lompat antar-keyframe.
+    h.state_mut().seek(ticks(0.8));
+    h.run_steps(2);
+    click(&mut h, "Keyframe sebelumnya");
+    assert_eq!(h.state().playhead, 0);
+    click(&mut h, "Keyframe berikutnya");
+    assert_eq!(h.state().playhead, ticks(1.5));
+    assert!(egui_kittest::kittest::NodeT::accesskit_node(&h.get_by_label("Keyframe berikutnya")).is_disabled());
+    // Kurva bebas untuk titik pertama, lewat grafik di panel kanan.
+    reach(&mut h, "Grafik keyframe");
+    if h.query_by_label("Gerak setelah titik").is_none() {
+        click_part(&mut h, "Grafik keyframe");
+    }
+    h.run_steps(6);
+    h.get_by_label("Gerak setelah titik").scroll_to_me();
+    h.run_steps(8);
+    let diam: Vec<f32> = (0..45).map(|i| klip(&h).value(Prop::X, ticks(i as f64 / 30.0))).collect();
+    h.get_by_value("Halus").click();
+    h.run_steps(3);
+    click(&mut h, "Kurva bebas");
+    assert!(klip(&h).keys[&Prop::X][0].bezier.is_some());
+    assert!(diam.iter().enumerate().all(|(i, v)| (klip(&h).value(Prop::X, ticks(i as f64 / 30.0)) - v).abs() < 1e-5), "gerak tidak berubah sebelum ditarik");
+    h.get_by_label("Kurva gerak bebas").scroll_to_me();
+    h.run_steps(8);
+    let q = h.get_by_label("Kurva gerak bebas").rect();
+    let (lebar, c) = ((q.width() - 48.0).min(300.0), q.center());
+    let titik = |x: f32, y: f32| c + vec2((x - 0.5) * lebar, (0.5 - y) * 92.0);
+    drag(&mut h, titik(1.0 / 3.0, 0.0), titik(0.9, 0.1));
+    let b = klip(&h).keys[&Prop::X][0].bezier.unwrap().0;
+    assert!((b[0] - 0.9).abs() < 0.03 && (b[1] - 0.1).abs() < 0.03 && (b[2] - 0.667).abs() < 0.01, "{b:?}");
+    shot(&mut h, "83-keyframe-kurva");
+    // Jendela terkecil: bilah alat tidak bertumpuk.
+    h.set_size(vec2(1040.0, 640.0));
+    h.run_steps(4);
+    shot(&mut h, "84-keyframe-jendela-kecil");
+    let (kiri, kanan) = (h.get_by_label("Gabungkan klip").rect(), h.get_by_label("Rekam suara").rect());
+    assert!(kiri.right() <= kanan.left(), "{kiri:?} menimpa {kanan:?}");
+    h.set_size(vec2(1360.0, 820.0));
+    h.run_steps(4);
+    // Satu tarikan = satu langkah urungkan.
+    key(&mut h, Modifiers::COMMAND, Key::Z);
+    assert!((klip(&h).keys[&Prop::X][0].bezier.unwrap().0[0] - 1.0 / 3.0).abs() < 1e-5);
+    key(&mut h, Modifiers::COMMAND, Key::Y);
+    // Pratinjau dan ekspor: letak kotak hijau sama.
+    let hijau_di = |i: &image::RgbaImage, r: [u32; 4]| {
+        let y = r[1] + r[3] / 2;
+        let v: Vec<f64> = (0..r[2]).filter(|x| { let p = i.get_pixel(r[0] + x, y); p[1] > 150 && p[0] < 110 && p[2] < 110 }).map(f64::from).collect();
+        assert!(!v.is_empty(), "kotak hijau tidak terlihat");
+        v.iter().sum::<f64>() / v.len() as f64 / r[2] as f64
+    };
+    let saat = [0.3, 0.8, 1.2, 1.4];
+    let mut layar = vec![];
+    // Bingkai pilihan digambar di atas kotaknya, jadi pilihannya dilepas dulu.
+    h.state_mut().selection.clear();
+    for t in saat {
+        h.state_mut().seek(ticks(t));
+        h.run_steps(6);
+        let i = h.render().unwrap();
+        let r = h.get_by_label("Pratinjau").rect();
+        layar.push(hijau_di(&i, [r.left() as u32, r.top() as u32, r.width() as u32, r.height() as u32]));
+    }
+    let out = d.join("hasil.mp4");
+    let s = cancut::export::Settings { path: out.clone(), short: 360, fps: 30, codec: cancut::export::Codec::H264, video_kbps: 8000, audio_kbps: 128, engine: None };
+    cancut::export::run(&h.state().p.clone(), &h.state().lib.clone(), &s, &Default::default()).unwrap();
+    for (t, a) in saat.iter().zip(layar) {
+        let f = d.join(format!("bingkai-{t}.png"));
+        ff(&["-i", &out.to_string_lossy(), "-vf", &format!("select=eq(n\\,{})", (t * 30.0_f64).round()), "-frames:v", "1"], &f);
+        let i = image::open(&f).unwrap().into_rgba8();
+        let b = hijau_di(&i, [0, 0, i.width(), i.height()]);
+        assert!((a - b).abs() < 0.006, "t={t}: pratinjau {a:.4}, ekspor {b:.4}");
+    }
+    // Hapus keyframe di garis putar; yang terakhir dihapus tidak membuat gambar melompat.
+    h.state_mut().selection = vec![k];
+    h.state_mut().seek(0);
+    h.run_steps(2);
+    click(&mut h, "Hapus keyframe");
+    let x = klip(&h).value(Prop::X, 0);
+    h.state_mut().seek(ticks(1.5));
+    h.run_steps(2);
+    click(&mut h, "Hapus keyframe");
+    assert!(klip(&h).keys.is_empty() && (klip(&h).transform.x - x).abs() < 1e-5 && x > 0.25);
+    // Tema terang dan layar HP: tombolnya terlihat tanpa membuka menu.
+    for lebar in [412.0, 360.0, 320.0] {
+        let mut hp = start_sized(&d.join(format!("hp{lebar}")), vec2(lebar, 800.0), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+        project_with(&mut hp, &[color_clip("0x00FF00", 640, 360, 2.0)]);
+        let id = hp.state().p.media[0].id;
+        hp.state_mut().run(Command::AddClip { media: id, track: None, start: None, src_in: None, src_out: None });
+        hp.run_steps(3);
+        let k = hp.state().p.clips().next().unwrap().id;
+        (hp.state_mut().selection, hp.state_mut().sheet) = (vec![k], None);
+        hp.state_mut().seek(ticks(1.0));
+        hp.run_steps(3);
+        click(&mut hp, "Pasang keyframe");
+        assert_eq!(hp.state().p.clip(k).unwrap().keys.len(), 5);
+        hp.state_mut().seek(0);
+        hp.run_steps(3);
+        let putar = hp.get_all_by_label("Putar").map(|n| n.rect()).min_by(|a, b| a.top().total_cmp(&b.top())).unwrap();
+        let v = ["Layar penuh", "Keyframe sebelumnya", "Pasang keyframe", "Keyframe berikutnya"].map(|n| hp.get_by_label(n).rect());
+        assert!(v.windows(2).all(|w| w[0].right() <= w[1].left() + 1.0) && v[3].right() <= putar.left() + 1.0, "{lebar}: {v:?} {putar:?}");
+        click(&mut hp, "Keyframe berikutnya");
+        assert_eq!(hp.state().playhead, ticks(1.0));
+        shot(&mut hp, &format!("hp-keyframe-{lebar}"));
+    }
+}
+/// Scopes membaca gambar pratinjau sesudah koreksi warna, dan tidak menyentuh GPU selama mati atau tidak terlihat.
+#[test]
+fn scopes_dari_pratinjau() {
+    use cancut::skop::{Jenis, ukuran};
+    let d = fresh("scopes");
+    let mut h = start(&d);
+    project_with(&mut h, &[color_clip("0x606060", 640, 360, 2.0), sync_clip(640, 360, 30, 6)]);
+    let (abu, warna) = (h.state().p.media[0].id, h.state().p.media[1].id);
+    h.state_mut().run(Command::AddClip { media: abu, track: None, start: Some(0.0), src_in: None, src_out: None });
+    h.state_mut().run(Command::AddClip { media: warna, track: None, start: Some(2.0), src_in: None, src_out: None });
+    h.run_steps(3);
+    let k = h.state().p.clips().next().unwrap().id;
+    h.state_mut().selection = vec![k];
+    h.state_mut().seek(ticks(0.5));
+    h.run_steps(5);
+    click(&mut h, "Penyesuaian");
+    // Mati secara bawaan: digambar, digeser, dan diputar tanpa satu salinan pun.
+    for i in 0..20 {
+        h.state_mut().seek(ticks(i as f64 * 0.05));
+        h.step();
+    }
+    assert_eq!(h.state().scopes().0, 0);
+    assert!(h.query_by_label("Grafik scopes").is_none());
+    click(&mut h, "Scopes");
+    until(&mut h, "histogram", |h| h.state().scopes().1.is_some());
+    // Puncak histogram = warna titik yang sama di layar.
+    let puncak = |h: &H| {
+        let (w, t) = ukuran(Jenis::Histogram);
+        let r = h.state().scopes().1.unwrap();
+        assert_eq!(r.jenis, Jenis::Histogram);
+        (0..w).max_by_key(|x| (0..t).filter(|y| r.gambar[(y * w + x) * 4 + 1] > 0).count()).unwrap() as i32
+    };
+    let di_layar = |h: &mut H| {
+        let r = h.get_by_label("Pratinjau").rect();
+        // Di luar bingkai pilihan dan garis bantu.
+        let q = r.center() + vec2(r.width() * 0.2, r.height() * 0.2);
+        h.render().unwrap().get_pixel(q.x as u32, q.y as u32)[1] as i32
+    };
+    h.run_steps(20);
+    let (a, b) = (puncak(&h), di_layar(&mut h));
+    assert!((a - b).abs() <= 1, "histogram {a}, layar {b}");
+    assert!((90..=102).contains(&a), "{a}");
+    // Koreksi warna: grafiknya ikut bergeser.
+    let n = h.state().scopes().0;
+    h.state_mut().run(serde_json::from_value(serde_json::json!({"cmd":"set_clip","clip":k,"set":{"color":{"exposure":0.4}}})).unwrap());
+    until(&mut h, "histogram baru", move |h| h.state().scopes().0 > n);
+    std::thread::sleep(Duration::from_millis(120));
+    h.run_steps(20);
+    let (a2, b2) = (puncak(&h), di_layar(&mut h));
+    assert!(a2 > a + 20 && (a2 - b2).abs() <= 1, "histogram {a} -> {a2}, layar {b2}");
+    // Gambar diam tidak disalin berulang-ulang.
+    let n = h.state().scopes().0;
+    for _ in 0..40 {
+        h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(h.state().scopes().0 <= n + 1, "gambar yang sama disalin lagi");
+    // Ketiga grafik, dengan gambar berwarna.
+    let k2 = h.state().p.clips().max_by_key(|c| c.start).unwrap().id;
+    h.state_mut().selection = vec![k2];
+    h.state_mut().seek(ticks(3.5));
+    h.run_steps(5);
+    for (j, _, nama) in Jenis::ALL {
+        click(&mut h, nama);
+        until(&mut h, nama, move |h| h.state().scopes().1.is_some_and(|r| r.jenis == j));
+        shot(&mut h, &format!("85-scopes-{}", nama.to_lowercase()));
+    }
+    let j: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join("data/settings.json")).unwrap()).unwrap();
+    assert_eq!(j["scopes"], "vectorscope");
+    // Pindah tab: panelnya tidak terlihat, jadi pembacaannya berhenti dan simpanannya dilepas.
+    click(&mut h, "Animasi");
+    h.run_steps(10);
+    let n = h.state().scopes().0;
+    for i in 0..15 {
+        h.state_mut().seek(ticks(3.0 + i as f64 * 0.05));
+        h.step();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(h.state().scopes().0, n);
+    assert!(h.state().scopes().1.is_none());
+    click(&mut h, "Penyesuaian");
+    click(&mut h, "Scopes");
+    h.run_steps(10);
+    let j: serde_json::Value = serde_json::from_slice(&std::fs::read(d.join("data/settings.json")).unwrap()).unwrap();
+    assert_eq!(j["scopes"], "");
+    // HP: lembar Warna.
+    let mut hp = start_sized(&d.join("hp"), vec2(412.0, 892.0), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+    project_with(&mut hp, &[sync_clip(640, 360, 30, 6)]);
+    let id = hp.state().p.media[0].id;
+    hp.state_mut().run(Command::AddClip { media: id, track: None, start: None, src_in: None, src_out: None });
+    hp.run_steps(3);
+    let k = hp.state().p.clips().next().unwrap().id;
+    (hp.state_mut().selection, hp.state_mut().sheet) = (vec![k], None);
+    hp.run_steps(3);
+    hp.get_by_label("Warna").scroll_to_me();
+    hp.run_steps(8);
+    click(&mut hp, "Warna");
+    click(&mut hp, "Scopes");
+    until(&mut hp, "scopes hp", |h| h.state().scopes().1.is_some());
+    click(&mut hp, "Waveform");
+    until(&mut hp, "waveform hp", |h| h.state().scopes().1.is_some_and(|r| r.jenis == Jenis::Waveform));
+    shot(&mut hp, "hp-scopes");
+}
+
+/// Outro logo: mati sampai dicentang, tampil di pemutar, tidak bisa disentuh, dan kalimat "tanpa watermark" selalu benar.
+#[test]
+fn outro_dinyalakan_pengguna() {
+    let d = fresh("outro");
+    let mut h = start(&d);
+    project_with(&mut h, &[sync_clip(640, 360, 30, 6)]);
+    let id = h.state().p.media[0].id;
+    h.state_mut().run(Command::AddClip { media: id, track: None, start: Some(0.0), src_in: Some(0.0), src_out: Some(3.0) });
+    h.run_steps(3);
+    assert!(h.state().p.outro.is_none());
+    h.state_mut().seek(ticks(99.0));
+    assert_eq!(h.state().playhead, ticks(3.0));
+    // Pilihan yang sama juga ada di panel kanan; yang di dialog ada di tengah jendela.
+    let di_dialog = |h: &mut H, l: &str| {
+        h.get_all_by_label(l).min_by(|a, b| (a.rect().center().x - 680.0).abs().total_cmp(&(b.rect().center().x - 680.0).abs())).unwrap().click();
+        h.run_steps(3);
+    };
+    click_part(&mut h, " Ekspor");
+    h.run_steps(12);
+    assert!(h.query_all_by_label_contains("tanpa watermark").count() == 1);
+    assert!(h.query_by_label("Letak logo").is_none());
+    di_dialog(&mut h, "Tambahkan outro logo CanCut");
+    assert!(h.query_all_by_label_contains("tanpa watermark").count() == 0);
+    assert!(h.query_all_by_label_contains("dengan outro CanCut").count() == 1);
+    di_dialog(&mut h, "Bawah");
+    assert_eq!(h.state().p.outro.map(|o| o.letak), Some(cancut::outro::Letak::Bawah));
+    di_dialog(&mut h, "Tengah");
+    shot(&mut h, "86-outro-ekspor");
+    click(&mut h, "Batal");
+    // Proyeknya tetap 3 detik; pemutar sampai 5,5 detik.
+    assert_eq!((h.state().p.duration(), h.state().p.media.len()), (ticks(3.0), 1));
+    h.state_mut().seek(ticks(99.0));
+    assert_eq!(h.state().playhead, ticks(5.5));
+    h.state_mut().selection.clear();
+    h.state_mut().seek(ticks(4.4));
+    let latar = |h: &mut H| {
+        let r = h.get_by_label("Pratinjau").rect();
+        let g = h.render().unwrap();
+        let p = g.get_pixel(r.left() as u32 + 6, r.top() as u32 + 6);
+        [p[0] as i32, p[1] as i32, p[2] as i32]
+    };
+    let t = Instant::now();
+    while !near(latar(&mut h), [8, 16, 25], 3) {
+        assert!(t.elapsed().as_secs() < 20, "outro tidak tampil: {:?}", latar(&mut h));
+        std::thread::sleep(Duration::from_millis(20));
+        h.run_steps(3);
+    }
+    shot(&mut h, "87-outro-pemutar");
+    // Logo di pemutar bukan klip: diklik tidak memilih apa pun.
+    let q = h.get_by_label("Pratinjau").rect().center();
+    h.hover_at(q);
+    h.drag_at(q);
+    h.drop_at(q);
+    h.run_steps(3);
+    assert!(h.state().selection.is_empty());
+    // Isi baru saat garis putar di dalam outro ditaruh di ujung video, bukan di tengah outro.
+    key(&mut h, Modifiers::COMMAND, Key::T);
+    h.run_steps(3);
+    let mulai: Vec<_> = h.state().p.clips().filter(|c| c.text().is_some()).map(|c| c.start).collect();
+    assert_eq!(mulai, [ticks(3.0)]);
+    h.state_mut().undo();
+    // Tersimpan bersama proyeknya, dan bisa diurungkan.
+    h.state_mut().run(Command::SetOutro { outro: None });
+    h.run_steps(3);
+    assert_eq!(h.state().playhead, ticks(3.0));
+    h.state_mut().undo();
+    h.run_steps(3);
+    assert!(h.state().p.outro.is_some());
+    // HP 360 titik: semua pilihannya muat.
+    let mut hp = start_sized(&d.join("hp"), vec2(360.0, 780.0), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+    project_with(&mut hp, &[sync_clip(640, 360, 30, 6)]);
+    let id = hp.state().p.media[0].id;
+    hp.state_mut().run(Command::AddClip { media: id, track: None, start: Some(0.0), src_in: Some(0.0), src_out: Some(3.0) });
+    hp.run_steps(3);
+    click(&mut hp, "Ekspor");
+    hp.run_steps(12);
+    hp.get_by_label("Tambahkan outro logo CanCut").scroll_to_me();
+    hp.run_steps(8);
+    click(&mut hp, "Tambahkan outro logo CanCut");
+    for l in ["Atas", "Tengah", "Bawah"] {
+        let r = hp.get_by_label(l).rect();
+        assert!(r.left() >= 0.0 && r.right() <= 360.0, "{l} {r:?}");
+    }
+    shot(&mut hp, "hp-outro-ekspor");
+    hp.get_by_label("Batal").scroll_to_me();
+    hp.run_steps(8);
+    click(&mut hp, "Batal");
+    hp.state_mut().seek(ticks(4.4));
+    hp.run_steps(30);
+    std::thread::sleep(Duration::from_millis(300));
+    shot(&mut hp, "hp-outro-pemutar");
 }

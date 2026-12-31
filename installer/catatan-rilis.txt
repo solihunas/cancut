@@ -1,6 +1,11 @@
 - Agent AI bisa diberi perintah langsung, misalnya "perkecil teks kedua". Pengerjaannya terlihat lewat kursor agent, bisa dijeda atau dihentikan, dan bisa diurungkan sekaligus.
 - Periksa proyek: mencari media hilang, suara mati, klip tertutup, celah, dan teks yang keluar layar. Berjalan tanpa AI.
 - Teks jadi suara: pilihan suara Gemini dengan 30 karakter dan 9 gaya, memakai API key Google Anda sendiri. Teksnya dikirim ke Google. Suara perangkat tetap menjadi pilihan standar.
+- Windows: menempel dan menyalin antaraplikasi sekarang berfungsi, termasuk tombol Tempel untuk API key. Sebelumnya papan klip hanya berlaku di dalam CanCut.
+- Keyframe: tombol pasang dan hapus di bilah alat, lompat ke keyframe sebelumnya atau berikutnya, dan kurva gerak bebas yang bisa ditarik.
+- Penyesuaian warna: histogram, waveform, dan vectorscope.
+- Pengaturan: pilih warna aksen, 8 warna siap pakai atau warna sendiri.
+- Outro logo CanCut di akhir video. Mati kecuali Anda menyalakannya di jendela Ekspor.
 - Android: impor video dan foto dari galeri, bisa pilih banyak sekaligus. Pilih dari file tetap ada.
 - Pratinjau video lebih lancar: jam pemutar tidak lagi mundur sesaat, dan gambar kecil timeline tidak dibuat ulang terus-menerus.
 - Bila CanCut tertutup saat dibuka, buka sekali lagi: CanCut mencoba jalur grafis lain. Efek yang membuat driver HP crash dimatikan supaya proyek tetap bisa dibuka.

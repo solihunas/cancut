@@ -187,3 +187,13 @@ fn kunci_terpisah_dari_agent() {
     assert_eq!((SUARA.len(), SUARA.iter().map(|s| s.0).collect::<std::collections::BTreeSet<_>>().len()), (30, 30));
     assert_eq!(GAYA[0].1, "", "bawaan: tanpa gaya, sesuai anjuran Google");
 }
+
+/// Tanpa `arboard`, egui hanya punya papan klip di dalam CanCut sendiri: Tempel tidak pernah melihat
+/// yang disalin di browser, dan tes lain tidak tahu karena memakai kejadian tempel buatan.
+#[test]
+fn papan_klip_windows_ikut_dipasang() {
+    let t = include_str!("../Cargo.toml").replace('\r', "");
+    let w = t.split("[target.'cfg(windows)'.dependencies]").nth(1).unwrap().split("\n[").next().unwrap();
+    assert!(w.lines().any(|l| l.starts_with("eframe") && l.contains("\"clipboard\"")));
+    assert!(include_str!("../Cargo.lock").contains("name = \"arboard\""));
+}

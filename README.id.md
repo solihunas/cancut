@@ -70,13 +70,13 @@ Ganti filter sambil videonya jalan. Pratinjau dan hasil ekspor digambar oleh mes
 
 | | |
 |---|---|
-| ✂️ **Edit** | Timeline banyak trek, kurva kecepatan, keyframe, lacak objek, edit video lewat teks |
-| 🎨 **Tampilan** | 120 efek, 118 filter, 106 transisi, roda warna, HSL, kurva, LUT `.cube` |
+| ✂️ **Edit** | Timeline banyak trek, kurva kecepatan, keyframe dengan kurva gerak bebas, lacak objek, edit video lewat teks, warna aksen pilihan sendiri |
+| 🎨 **Tampilan** | 120 efek, 118 filter, 106 transisi, roda warna, HSL, kurva, LUT `.cube`, histogram, waveform, dan vectorscope |
 | 💬 **Subtitle** | Ucapan jadi teks di perangkat Anda, 52 gaya, impor dan simpan SRT |
 | 🧍 **Orang** | Hapus latar tanpa layar hijau, retouch wajah, bingkai otomatis |
 | 🎵 **Suara** | 72 musik, 71 efek suara, rekam suara, teks jadi suara dengan suara perangkat atau Gemini (API key Anda sendiri) |
 | 🤖 **Agent AI** | Tulis ide videonya, lalu AI pilihan Anda menyusun potongan awal, atau beri perintah langsung dan lihat agent mengerjakannya di timeline |
-| 📤 **Ekspor** | 480p sampai 8K, MP4 atau MOV, H.264 atau HEVC |
+| 📤 **Ekspor** | 480p sampai 8K, MP4 atau MOV, H.264 atau HEVC. Tanpa watermark, dan outro CanCut hanya muncul bila Anda menyalakannya |
 
 **Yang belum ada:** versi resmi macOS, Linux, dan iOS (usulan untuk [macOS](https://github.com/thumanggors/cancut/pull/6) dan [Linux](https://github.com/thumanggors/cancut/pull/23) sudah masuk), tampilan dalam bahasa lain, login Google dan sinkronisasi cloud di rilis resmi, kerja tim, serta pembuatan gambar atau video dengan AI.
 

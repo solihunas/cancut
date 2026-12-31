@@ -27,6 +27,7 @@ pub struct Preview {
     pub(crate) beat: Beat,
     /// Isi gambar pratinjau terakhir yang sudah lengkap, dan kapan digambar.
     last: Option<(Arc<Project>, Ticks, u32, u32, f64)>,
+    pub skop: super::skop::Skop,
 }
 /// Ketukan animasi kartu: semua kartu yang terlihat digambar ulang sekali tiap ketukan.
 #[derive(Default)]
@@ -69,7 +70,7 @@ impl Preview {
         crate::susun::selesai_awal();
         let comp = Compositor::new(rs.device.clone(), rs.queue.clone());
         super::pohon::trees();
-        Preview { comp, rs: rs.clone(), text: TextRenderer::new(), looks: Default::default(), rupa: Default::default(), target: None, boxes: vec![], drag: None, cards: HashMap::new(), beat: Default::default(), last: None }
+        Preview { comp, rs: rs.clone(), text: TextRenderer::new(), looks: Default::default(), rupa: Default::default(), target: None, boxes: vec![], drag: None, cards: HashMap::new(), beat: Default::default(), last: None, skop: Default::default() }
     }
     pub(crate) fn ready(&self) -> bool {
         self.comp.ready() && super::pohon::trees().is_some()
@@ -265,10 +266,10 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 if self.small {
                     ui.label(RichText::new(super::clock(self.playhead)).monospace().size(12.5).color(c.accent));
-                    ui.label(RichText::new(format!("/ {}", super::clock(self.p.duration()))).monospace().size(12.5).color(c.dim));
+                    ui.label(RichText::new(format!("/ {}", super::clock(self.tayang.duration()))).monospace().size(12.5).color(c.dim));
                 } else {
                     ui.label(RichText::new(timecode(self.playhead, self.p.fps)).monospace().size(11.5).color(c.accent));
-                    ui.label(RichText::new(format!("| {}", timecode(self.p.duration(), self.p.fps))).monospace().size(11.5).color(c.dim));
+                    ui.label(RichText::new(format!("| {}", timecode(self.tayang.duration(), self.p.fps))).monospace().size(11.5).color(c.dim));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if super::theme::icon_btn(ui, true, if self.full { ic::CORNERS_IN } else { ic::CORNERS_OUT }, if self.full { "Keluar dari layar penuh" } else { "Layar penuh" }, "") {
@@ -304,7 +305,7 @@ impl App {
         let k = (ui.ctx().pixels_per_point() * size.y.min(size.x)).clamp(120.0, 720.0) / size.y.min(size.x);
         let e = |v: f32| ((v * k / 2.0).round() as u32 * 2).max(2);
         let (w, h) = (e(size.x), e(size.y));
-        let (p, at, playing) = (self.p.clone(), self.playhead, self.player.playing());
+        let (p, at, playing) = (self.tayang.clone(), self.playhead, self.player.playing());
         // Di ujung timeline tampilkan frame terakhir, bukan layar kosong.
         let at = if at >= p.duration() && at > 0 { p.duration() - 1 } else { at };
         let Some(pv) = &mut self.preview else {
@@ -325,6 +326,9 @@ impl App {
                 r
             }
         };
+        if let Some(t) = &pv.target {
+            pv.skop.langkah(ui.ctx(), &pv.rs.device, &pv.rs.queue, &t.0, &p, at, !waiting);
+        }
         let paint = ui.painter().with_clip_rect(ui.max_rect());
         paint.image(tex, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
         paint.rect_stroke(rect, 0, Stroke::new(1.0, c.line), StrokeKind::Outside);
@@ -347,7 +351,8 @@ impl App {
             let t = paint.layout(format!("Dimatikan di perangkat ini: {f}"), egui::FontId::proportional(12.0), Color32::from_rgb(255, 200, 90), (rect.width() - 16.0).max(80.0));
             paint.galley(rect.left_bottom() + vec2(8.0, -8.0 - t.size().y), t, Color32::WHITE);
         }
-        let boxes: Vec<_> = self.preview.as_ref().unwrap().boxes.clone();
+        // Klip outro bukan bagian proyek, jadi tidak bisa dipilih atau digeser.
+        let boxes: Vec<_> = self.preview.as_ref().unwrap().boxes.iter().filter(|b| self.p.clip(b.0).is_some()).copied().collect();
         let scale = rect.width() / w as f32;
         let to_screen = |q: Pos2| rect.min + q.to_vec2() * scale;
         let rot = |v: Vec2, a: f32| vec2(v.x * a.cos() - v.y * a.sin(), v.x * a.sin() + v.y * a.cos());

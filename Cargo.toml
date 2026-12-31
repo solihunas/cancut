@@ -36,7 +36,7 @@ ring = "0.17"
 rustfft = "6"
 
 [target.'cfg(windows)'.dependencies]
-eframe = { version = "0.38.1", default-features = false, features = ["accesskit"] }
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "clipboard"] }
 rfd = "0.18"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_System_Console", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Registry", "Win32_Security", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Media_SpeechSynthesis", "Media_Core", "Storage_Streams", "Foundation", "Foundation_Collections"] }
 

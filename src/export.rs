@@ -419,6 +419,8 @@ pub fn ensure_effects(p: &Project, lib: &Arc<Library>, cancel: &AtomicBool) -> R
 
 pub fn run(p: &Project, lib: &Arc<Library>, s: &Settings, pr: &Progress) -> Result<Report> {
     let started = Instant::now();
+    let outro = crate::outro::tambah(p, lib);
+    let p = outro.as_ref().unwrap_or(p);
     let dur = p.duration();
     if dur == 0 {
         bail!("Timeline masih kosong");

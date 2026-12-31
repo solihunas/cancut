@@ -68,8 +68,84 @@ pub const LIGHT: Palette = Palette {
     stage: c(0xEDEFF2),
 };
 
+/// Warna aksen siap pakai. Yang pertama adalah bawaan CanCut dan disimpan sebagai teks kosong.
+pub const AKSEN: [(&str, &str); 8] = [
+    ("Toska", ""),
+    ("Biru", "#4C8DFF"),
+    ("Nila", "#7C83FF"),
+    ("Ungu", "#B06CF5"),
+    ("Merah muda", "#F0609E"),
+    ("Jingga", "#F58A3C"),
+    ("Kuning", "#EBC02F"),
+    ("Hijau", "#4CC26A"),
+];
+/// Kontras terkecil supaya tulisan terbaca (WCAG AA).
+const TERBACA: f32 = 4.5;
+
+/// Kontras dua warna, 1 sampai 21.
+pub fn kontras(a: Color32, b: Color32) -> f32 {
+    let terang = |c: Color32| {
+        let [r, g, b, _] = egui::Rgba::from(c).to_array();
+        0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05
+    };
+    let (a, b) = (terang(a), terang(b));
+    a.max(b) / a.min(b)
+}
+fn campur(a: Color32, b: Color32, k: f32) -> Color32 {
+    let f = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k).round() as u8;
+    Color32::from_rgb(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()))
+}
+/// "#RRGGBB"; selain itu tidak dikenal.
+pub fn urai_aksen(s: &str) -> Option<[u8; 3]> {
+    let h = s.strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
+    let v = u32::from_str_radix(h, 16).ok()?;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+}
+/// Palet dengan aksen pilihan. Warnanya dicerahkan atau digelapkan seperlunya supaya tetap terbaca;
+/// teks kosong atau tidak dikenal = aksen bawaan.
+pub fn palet(tema: Theme, aksen: &str) -> Palette {
+    let mut p = if tema == Theme::Dark { DARK } else { LIGHT };
+    let Some([r, g, b]) = urai_aksen(aksen) else { return p };
+    let (asal, tuju) = (Color32::from_rgb(r, g, b), if tema == Theme::Dark { Color32::WHITE } else { Color32::BLACK });
+    // Aksen juga dipakai sebagai warna tulisan di atas panel dan tombol.
+    p.accent = (0..=100).map(|k| campur(asal, tuju, k as f32 / 100.0)).find(|a| kontras(*a, p.panel) >= TERBACA && kontras(*a, p.raised) >= TERBACA).unwrap_or(tuju);
+    p.on_accent = if kontras(p.accent, Color32::BLACK) >= kontras(p.accent, Color32::WHITE) { Color32::BLACK } else { Color32::WHITE };
+    p
+}
+/// Latar pilihan: seterlihat mungkin selama tulisan di atasnya masih terbaca.
+pub fn latar_pilihan(p: &Palette, tema: Theme) -> Color32 {
+    let penuh = if tema == Theme::Dark { 0.45 } else { 0.28 };
+    let k = (0..=45).map(|i| penuh - i as f32 * 0.01).find(|k| *k <= 0.05 || [p.panel, p.raised, p.bg].iter().all(|d| kontras(p.text, d.blend(p.accent.gamma_multiply(*k))) >= TERBACA));
+    p.accent.gamma_multiply(k.unwrap_or(0.05))
+}
+
+fn kunci_palet() -> egui::Id {
+    egui::Id::unique("palet-aksen")
+}
 pub fn pal(ctx: &egui::Context) -> Palette {
-    if ctx.theme() == Theme::Dark { DARK } else { LIGHT }
+    let gelap = ctx.theme() == Theme::Dark;
+    match ctx.data(|d| d.get_temp::<[Palette; 2]>(kunci_palet())) {
+        Some([g, t]) => if gelap { g } else { t },
+        None => if gelap { DARK } else { LIGHT },
+    }
+}
+/// Pasang warna aksen di kedua tema.
+pub fn pasang_aksen(ctx: &egui::Context, aksen: &str) {
+    let dua = [Theme::Dark, Theme::Light].map(|t| palet(t, aksen));
+    ctx.data_mut(|d| d.insert_temp(kunci_palet(), dua));
+    for (theme, p) in [Theme::Dark, Theme::Light].into_iter().zip(dua) {
+        ctx.style_mut_of(theme, |s| {
+            let v = &mut s.visuals;
+            v.hyperlink_color = p.accent;
+            v.selection.bg_fill = latar_pilihan(&p, theme);
+            v.selection.stroke = Stroke::new(1.0, p.accent);
+            // Fokus papan ketik harus selalu terlihat.
+            v.widgets.hovered.bg_stroke = Stroke::new(1.0, p.accent.gamma_multiply(0.6));
+            v.widgets.active.bg_stroke = Stroke::new(1.5, p.accent);
+        });
+    }
+    #[cfg(target_os = "android")]
+    crate::sistem::aksen(dua.map(|p| [p.accent, p.on_accent].map(|c| u32::from_be_bytes([255, c.r(), c.g(), c.b()]))));
 }
 
 pub fn apply(ctx: &egui::Context, name: &str) {
@@ -126,9 +202,6 @@ pub fn setup(ctx: &egui::Context) {
             v.extreme_bg_color = p.bg;
             v.faint_bg_color = p.raised;
             v.override_text_color = Some(p.text);
-            v.hyperlink_color = p.accent;
-            v.selection.bg_fill = p.accent.gamma_multiply(if theme == Theme::Dark { 0.45 } else { 0.28 });
-            v.selection.stroke = Stroke::new(1.0, p.accent);
             v.window_corner_radius = CornerRadius::same(12);
             let w = &mut v.widgets;
             for (x, fill) in [(&mut w.noninteractive, p.panel), (&mut w.inactive, p.raised), (&mut w.hovered, p.hover), (&mut w.active, p.hover), (&mut w.open, p.hover)] {
@@ -142,11 +215,9 @@ pub fn setup(ctx: &egui::Context) {
             w.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
             // Kotak centang dan rel slider: lebih kontras daripada tombol.
             w.inactive.bg_fill = if theme == Theme::Dark { c(0x4A4E56) } else { c(0xBFC5CD) };
-            // Fokus papan ketik harus selalu terlihat.
-            w.hovered.bg_stroke = Stroke::new(1.0, p.accent.gamma_multiply(0.6));
-            w.active.bg_stroke = Stroke::new(1.5, p.accent);
         });
     }
+    pasang_aksen(ctx, "");
 }
 
 /// Dialog di tengah layar dengan jarak tepi yang lega.

@@ -393,6 +393,47 @@ impl Ease {
             Ease::Elastic => 2f32.powf(-10.0 * k) * ((k * 10.0 - 0.75) * std::f32::consts::TAU / 3.0).sin() + 1.0,
         }
     }
+    /// Pegangan kurva bebas yang geraknya paling mirip. Lurus, Halus, Pelan, dan Ancang-ancang sama persis.
+    pub fn bezier(self) -> Bezier {
+        const T: f32 = 1.0 / 3.0;
+        Bezier(match self {
+            Ease::Linear => [T, T, 1.0 - T, 1.0 - T],
+            Ease::In => [T, 0.0, 1.0 - T, 0.0],
+            Ease::Out => [T, 1.0, 1.0 - T, 1.0],
+            Ease::Cubic => [0.65, 0.0, 0.35, 1.0],
+            Ease::Back => [T, 4.70158 * T, 1.0 - T, 1.0],
+            Ease::Smooth | Ease::Hold | Ease::Bounce | Ease::Elastic => [T, 0.0, 1.0 - T, 1.0],
+        })
+    }
+}
+
+/// Kurva gerak bebas dari (0,0) ke (1,1) dengan dua pegangan [x1, y1, x2, y2].
+/// x adalah waktu dan selalu 0..1 supaya geraknya tidak pernah mundur; y boleh melewati tujuan.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Bezier(pub [f32; 4]);
+impl Bezier {
+    /// Batas pegangan tegak.
+    pub const Y: (f32, f32) = (-1.0, 2.0);
+    pub fn sanitized(self) -> Bezier {
+        let f = |v: f32, a: f32, b: f32| if v.is_finite() { v.clamp(a, b) } else { 0.5 };
+        let [x1, y1, x2, y2] = self.0;
+        Bezier([f(x1, 0.0, 1.0), f(y1, Self::Y.0, Self::Y.1), f(x2, 0.0, 1.0), f(y2, Self::Y.0, Self::Y.1)])
+    }
+    /// Kemajuan pada waktu `k` (0..1).
+    pub fn curve(self, k: f32) -> f32 {
+        let [x1, y1, x2, y2] = self.sanitized().0.map(f64::from);
+        if k <= 0.0 || k >= 1.0 {
+            return k.clamp(0.0, 1.0);
+        }
+        let at = |a: f64, b: f64, s: f64| ((1.0 + 3.0 * (a - b)) * s + 3.0 * (b - 2.0 * a)) * s * s + 3.0 * a * s;
+        // x(s) tidak pernah turun, jadi membelah dua selalu ketemu, dengan jumlah langkah yang tetap.
+        let (k, mut lo, mut hi) = (k as f64, 0.0, 1.0);
+        for _ in 0..30 {
+            let s = (lo + hi) / 2.0;
+            if at(x1, x2, s) < k { lo = s } else { hi = s }
+        }
+        at(y1, y2, (lo + hi) / 2.0) as f32
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
@@ -402,6 +443,15 @@ pub struct Key {
     pub v: f32,
     #[serde(default)]
     pub ease: Ease,
+    /// Kurva bebas menuju titik berikutnya; bila ada, menggantikan `ease`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bezier: Option<Bezier>,
+}
+impl Key {
+    /// Kemajuan 0..1 menuju titik berikutnya.
+    pub fn curve(&self, k: f32) -> f32 {
+        self.bezier.map_or_else(|| self.ease.curve(k), |b| b.curve(k))
+    }
 }
 
 pub fn eval_keys(keys: &[Key], t: Ticks) -> Option<f32> {
@@ -412,7 +462,7 @@ pub fn eval_keys(keys: &[Key], t: Ticks) -> Option<f32> {
     for w in keys.windows(2) {
         if t < w[1].t {
             let k = (t - w[0].t) as f32 / (w[1].t - w[0].t).max(1) as f32;
-            return Some(w[0].v + (w[1].v - w[0].v) * w[0].ease.curve(k));
+            return Some(w[0].v + (w[1].v - w[0].v) * w[0].curve(k));
         }
     }
     keys.last().map(|k| k.v)
@@ -1003,9 +1053,20 @@ impl Clip {
             _ => self.color.set(p, v),
         }
     }
+    /// Waktu timeline semua keyframe di dalam klip, berurutan tanpa kembar.
+    pub fn key_times(&self) -> Vec<Ticks> {
+        let mut v: Vec<Ticks> = self.keys.values().flatten().map(|k| self.start + k.t).filter(|t| (self.start..=self.end()).contains(t)).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
     /// Nilai properti pada waktu timeline `t`, dengan keyframe bila ada.
     pub fn value(&self, p: Prop, t: Ticks) -> f32 {
-        self.keys.get(&p).and_then(|k| eval_keys(k, t - self.start)).unwrap_or_else(|| self.base(p))
+        self.keys.get(&p).and_then(|k| {
+            let v = eval_keys(k, t - self.start)?;
+            // Kurva bebas bisa melewati tujuannya, tetapi nilainya tetap yang masuk akal.
+            Some(if k.iter().any(|k| k.bezier.is_some()) { v.clamp(p.range().0, p.range().1) } else { v })
+        }).unwrap_or_else(|| self.base(p))
     }
 }
 
@@ -1023,6 +1084,9 @@ pub struct Project {
     /// Isi tepi kanvas dengan klip utama yang diburamkan, 0 = mati.
     #[serde(default)]
     pub background_blur: f32,
+    /// Outro logo CanCut di akhir video. Kosong = mati, dan itulah bawaannya.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outro: Option<crate::outro::Outro>,
     /// Penanda di timeline (mis. ketukan musik).
     #[serde(default)]
     pub markers: Vec<Ticks>,
@@ -1043,6 +1107,7 @@ impl Project {
             fps: 30,
             background: [0, 0, 0],
             background_blur: 0.0,
+            outro: None,
             markers: vec![],
             media: vec![],
             tracks: vec![],

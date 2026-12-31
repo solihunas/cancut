@@ -169,7 +169,7 @@ fn yang_tidak_terbawa_disebutkan() {
     assert!(!ada(&e, "filter") && !ada(&e, "transisi"));
     atur(&mut e, a, json!({"filter": {"name": "film_hangat", "amount": 0.6}, "fx": [{"kind": "blur", "amount": 0.4}], "fade_in": 0.3, "color": {"contrast": 0.2}, "anim_in": {"kind": "fade", "duration": 0.3}, "crop": {"left": 0.1}}));
     terapkan(&mut e, Command::SetTransition { clip: b, kind: Some(TransitionKind::Dissolve), duration: Some(0.4) });
-    terapkan(&mut e, Command::SetKeyframe { clip: k, prop: Prop::X, at: 1.0, value: 0.0, ease: Default::default() });
+    terapkan(&mut e, Command::SetKeyframe { clip: k, prop: Prop::X, at: 1.0, value: 0.0, ease: Default::default(), bezier: None });
     terapkan(&mut e, Command::SetText { clip: j, set: TextPatch { glow: Some(Some([0, 255, 0])), ..Default::default() } });
     terapkan(&mut e, Command::AddAdjustment { start: 0.0, duration: 1.0, set: Default::default() });
     for kata in ["filter", "transisi", "efek", "fade", "warna", "animasi", "keyframe", "jenis huruf", "neon", "lapisan penyesuaian"] {
