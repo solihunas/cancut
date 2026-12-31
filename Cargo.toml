@@ -1,6 +1,6 @@
 [package]
 name = "cancut"
-version = "0.5.4-beta2"
+version = "0.5.4-beta3"
 edition = "2024"
 description = "CanCut - editor video desktop"
 license = "GPL-3.0-only"
