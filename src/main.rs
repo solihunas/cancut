@@ -144,6 +144,7 @@ fn main() -> ExitCode {
     if let Some(l) = grafis::buka(&store::data_dir(), env!("CARGO_PKG_VERSION"), None) {
         tell(&match (l.fitur, l.kini) {
             (Some(f), _) => grafis::pesan_fitur(&f),
+            (_, Some(grafis::Jalur::Biasa)) => "Terakhir kali CanCut tertutup sebelum sempat tampil.\n\nKali ini cara menggambarnya dipilih otomatis.".into(),
             (_, Some(j)) => format!("Terakhir kali CanCut tertutup sebelum sempat tampil.\n\nKali ini CanCut hanya memakai {}.", j.label()),
             _ => "Terakhir kali CanCut tertutup sebelum sempat tampil, dan cara cadangannya juga gagal.\n\nCanCut kembali memakai cara biasa. Bila masih tertutup, perbarui driver kartu grafis.".into(),
         });

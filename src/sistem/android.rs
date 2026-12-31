@@ -92,6 +92,11 @@ fn periksa(folder: &Path, perangkat: &str, henti: &str, jejak: &[u8]) -> String 
     }
 }
 
+/// Di Android GPU dibaca dari Vulkan, lihat `compositor`.
+pub fn kartu_grafis() -> Vec<(u32, String)> {
+    vec![]
+}
+
 /// Dipanggil sekali sebelum editor dibuka.
 pub fn start(app: &AndroidApp) -> Result<()> {
     // Menulis ke FFmpeg yang sudah berhenti harus menjadi galat biasa, bukan mematikan aplikasi.

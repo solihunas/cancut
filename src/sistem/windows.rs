@@ -16,6 +16,20 @@ pub const NAMA: &str = "Windows";
 pub const PERANGKAT: &str = "komputer";
 pub const IZIN_MIK: &str = "Periksa izin mikrofon di Setelan Windows.";
 
+/// Pembuat dan nama semua GPU menurut Windows. Hanya membaca daftar: driver grafisnya tidak dimuat.
+pub fn kartu_grafis() -> Vec<(u32, String)> {
+    use windows::Win32::Graphics::Dxgi::*;
+    let mut v = vec![];
+    unsafe {
+        let Ok(f) = CreateDXGIFactory1::<IDXGIFactory1>() else { return v };
+        while let Ok(a) = f.EnumAdapters1(v.len() as u32) {
+            let Ok(d) = a.GetDesc1() else { break };
+            v.push((d.VendorId, String::from_utf16_lossy(&d.Description).trim_end_matches('\0').to_string()));
+        }
+    }
+    v
+}
+
 // ---------- Proses dan file ----------
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;

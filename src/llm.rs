@@ -183,6 +183,14 @@ fn bound(saved: &str, url: &str) -> Option<String> {
     (origin(url)?.0 == at).then(|| key.to_string())
 }
 
+/// Hanya Anthropic yang membagi daftarnya per halaman. Google menolak permintaan yang memuat `limit` (#43).
+fn daftar_model(p: Provider, base: &str, headers: &[(&str, String)]) -> Result<Vec<String>> {
+    let v = send(&format!("{base}/models{}", if p == Anthropic { "?limit=1000" } else { "" }), headers, None)?;
+    let mut m: Vec<String> = v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).map(|s| s.trim_start_matches("models/").to_string()).collect();
+    m.sort();
+    Ok(m)
+}
+
 impl Client {
     /// Kunci tersimpan untuk penyedia ini; untuk server lokal, hanya bila alamatnya masih sama.
     pub fn key(&self) -> Option<String> {
@@ -221,10 +229,7 @@ impl Client {
         if self.provider.is_cli() {
             return Ok(vec![]);
         }
-        let v = send(&format!("{}/models?limit=1000", self.provider.base(&self.local_url)), &self.headers()?, None)?;
-        let mut m: Vec<String> = v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).map(|s| s.trim_start_matches("models/").to_string()).collect();
-        m.sort();
-        Ok(m)
+        daftar_model(self.provider, &self.provider.base(&self.local_url), &self.headers()?)
     }
     /// Kirim percakapan dan terima satu jawaban teks.
     pub fn chat(&self, system: &str, msgs: &[Message], cancel: &AtomicBool) -> Result<(String, Usage)> {
@@ -433,6 +438,46 @@ pub fn thousands(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// Server tiruan: menolak parameter yang tidak dikenal seperti Google (#43), dan mencatat alamat yang diminta.
+    fn server_model(tolak_limit: bool) -> (String, std::sync::Arc<Mutex<Vec<String>>>) {
+        use std::io::{BufRead, BufReader};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (url, lihat) = (format!("http://{}/v1", l.local_addr().unwrap()), std::sync::Arc::new(Mutex::new(vec![])));
+        let catat = lihat.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut baris = vec![];
+                for l in BufReader::new(s.try_clone().unwrap()).lines().map_while(|l| l.ok()) {
+                    if l.is_empty() {
+                        break;
+                    }
+                    baris.push(l);
+                }
+                let minta = baris.first().cloned().unwrap_or_default();
+                let (st, isi) = if tolak_limit && minta.contains("limit") {
+                    ("400 Bad Request", r#"[{"error":{"code":400,"message":"Invalid JSON payload received. Unknown name \"limit\": Cannot bind query parameter."}}]"#)
+                } else {
+                    ("200 OK", r#"{"data":[{"id":"models/gemini-b"},{"id":"models/gemini-a"}]}"#)
+                };
+                catat.lock().unwrap().push(minta);
+                let _ = write!(s, "HTTP/1.1 {st}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{isi}", isi.len());
+            }
+        });
+        (url, lihat)
+    }
+    #[test]
+    fn daftar_model_tanpa_parameter_yang_ditolak() {
+        for p in [Gemini, OpenAi, OpenRouter, Local] {
+            let (url, lihat) = server_model(true);
+            assert_eq!(daftar_model(p, &url, &[]).map_err(|e| e.to_string()), Ok(vec!["gemini-a".into(), "gemini-b".into()]), "{p:?}");
+            assert_eq!(*lihat.lock().unwrap(), ["GET /v1/models HTTP/1.1"], "{p:?}");
+        }
+        // Tanpa `limit`, Anthropic hanya mengirim 20 model pertama.
+        let (url, lihat) = server_model(false);
+        daftar_model(Anthropic, &url, &[]).unwrap();
+        assert_eq!(*lihat.lock().unwrap(), ["GET /v1/models?limit=1000 HTTP/1.1"]);
+    }
     #[test]
     fn kunci_terikat_ke_servernya() {
         assert_eq!(origin("http://LOCALHOST:11434/v1"), Some(("http://localhost:11434".into(), true)));

@@ -185,6 +185,27 @@ fn beda(v: Value, bawaan: Value) -> Value {
         (v, _) => v,
     }
 }
+/// Koreksi warna sebuah klip; lebih dari satu node ditulis sebagai daftar node dan sambungannya.
+fn ringkas_warna(g: &crate::style::Grade) -> Value {
+    use crate::{simpul, style::Grade};
+    let isi = |g: &Grade| beda(json!(Grade { graph: None, ..g.clone() }), json!(Grade::default()));
+    let Some(r) = &g.graph else { return isi(g) };
+    let node: Vec<Value> = simpul::tampil(g)
+        .into_iter()
+        .map(|n| {
+            let mut j = json!({"node": n.id});
+            if n.mixer {
+                j["mixer"] = json!(true);
+            } else {
+                j["set"] = simpul::isi(g, n.id).map_or(json!({}), isi);
+                j["off"] = json!(n.info.off);
+                j["name"] = json!(n.info.name);
+            }
+            j
+        })
+        .collect();
+    json!({"nodes": node, "links": r.links})
+}
 /// Pengaturan klip yang tidak bawaan, dengan nama yang sama seperti di `set_clip`.
 fn describe_settings(c: &Clip, j: &mut Value) {
     let b = Clip::new(0, Content::Adjust, 0, 0, 0);
@@ -205,7 +226,7 @@ fn describe_settings(c: &Clip, j: &mut Value) {
     }
     // LUT menunjuk file di perangkat ini, jadi cukup disebut ada.
     put("lut", json!(c.lut.is_some()), json!(false));
-    put("grade", json!(c.grade.is_some()), json!(false));
+    put("grade", c.grade.as_ref().map_or(Value::Null, ringkas_warna), Value::Null);
     put("follows_clip", json!(c.follow.map(|f| f.clip)), Value::Null);
     // Waktu keyframe ditulis sebagai waktu timeline, sama seperti `at` di set_keyframe.
     let keys: serde_json::Map<String, Value> = c.keys.iter().filter(|k| !k.1.is_empty()).map(|(p, k)| (json!(p).as_str().unwrap_or("").to_string(), k.iter().take(40).map(|k| json!([r2(c.start + k.t), (k.v as f64 * 1000.0).round() / 1000.0])).collect())).collect();

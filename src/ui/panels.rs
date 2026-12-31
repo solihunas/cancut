@@ -24,7 +24,7 @@ pub(super) const TABS: [(Tab, &str, &str); 10] = [
 /// Letak "Rekam suara" di tab Audio dan "Cari" di tab Subtitle.
 pub(super) const AUDIO_RECORD: usize = 5;
 pub(super) const FIND: usize = 8;
-const FX_GROUPS: [(&str, &[FxKind]); 13] = {
+pub(super) const FX_GROUPS: [(&str, &[FxKind]); 13] = {
     use FxKind::*;
     [
         ("Semua", FxKind::ALL),
@@ -718,7 +718,7 @@ impl App {
     }
 }
 
-fn filter_groups() -> Vec<&'static str> {
+pub(super) fn filter_groups() -> Vec<&'static str> {
     let mut v = vec!["Semua"];
     for r in &FILTERS {
         if !v.contains(&r.group) {

@@ -112,7 +112,6 @@ impl App {
     }
     /// Tombol nyala/mati dan grafiknya, di atas pengaturan warna.
     pub(super) fn skop(&mut self, ui: &mut egui::Ui) {
-        let c = pal(ui.ctx());
         let mut kini = Jenis::dari(&self.settings.scopes);
         let lama = kini;
         ui.horizontal(|ui| {
@@ -129,23 +128,38 @@ impl App {
             self.save_settings();
         }
         let Some(j) = kini else { return };
+        let tinggi = if j == Jenis::Vektor { 150.0 } else { 104.0 };
+        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), tinggi), Sense::hover());
+        self.grafik(ui, r, resp, j, false);
+        self.mentok(ui);
+    }
+    /// Sebaran warna gambar pratinjau, untuk latar kurva. Scopes lain boleh tampil bersamaan.
+    pub(super) fn sebaran(&mut self, ctx: &egui::Context) -> Option<Vec<[u32; 3]>> {
+        let s = &mut self.preview.as_mut()?.skop;
+        let pass = ctx.cumulative_pass_nr();
+        if s.minta.is_none_or(|m| pass.saturating_sub(m.1) > 1) {
+            s.minta = Some((s.minta.map_or(Jenis::Histogram, |m| m.0), pass));
+        }
+        Some(s.hasil.as_ref()?.batang.clone())
+    }
+    /// Satu grafik di dalam `r`. `rinci` = angka 0 sampai 1023 di layar Warna.
+    pub(super) fn grafik(&mut self, ui: &mut egui::Ui, r: Rect, resp: egui::Response, j: Jenis, rinci: bool) {
         let Some(pv) = &mut self.preview else { return };
         let s = &mut pv.skop;
         s.minta = Some((j, ui.ctx().cumulative_pass_nr()));
         if s.hasil.is_none() {
             ui.ctx().request_repaint();
         }
-        let tinggi = if j == Jenis::Vektor { 150.0 } else { 104.0 };
-        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), tinggi), Sense::hover());
+        let tinggi = r.height().min(r.width());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, "Grafik scopes"));
         let paint = ui.painter_at(r);
         // Latarnya selalu gelap, supaya warna grafiknya terbaca sama di kedua tema.
-        paint.rect_filled(r, 6, Color32::BLACK);
+        paint.rect_filled(r, if rinci { 0 } else { 6 }, Color32::BLACK);
         let (garis, tulis) = (Stroke::new(1.0, Color32::from_white_alpha(34)), Color32::from_gray(150));
         let angka = |q, a, s: &str| paint.text(q, a, s, FontId::proportional(9.5), tulis);
         let isi = match j {
             Jenis::Vektor => Rect::from_center_size(r.center(), vec2(tinggi - 8.0, tinggi - 8.0)),
-            Jenis::Waveform => Rect::from_min_max(r.min + vec2(26.0, 7.0), r.max - vec2(6.0, 7.0)),
+            Jenis::Waveform | Jenis::Parade => Rect::from_min_max(r.min + vec2(26.0, 7.0), r.max - vec2(6.0, 7.0)),
             Jenis::Histogram => Rect::from_min_max(r.min + vec2(6.0, 6.0), r.max - vec2(6.0, 15.0)),
         };
         if let (Some(t), Some(h)) = (&s.tex, &s.hasil)
@@ -162,11 +176,13 @@ impl App {
                 angka(isi.center_bottom() + vec2(0.0, 2.0), Align2::CENTER_TOP, "Tengah");
                 angka(isi.right_bottom() + vec2(0.0, 2.0), Align2::RIGHT_TOP, "Terang");
             }
-            Jenis::Waveform => {
-                for k in 0..=4 {
-                    let y = isi.bottom() - isi.height() * k as f32 / 4.0;
+            Jenis::Waveform | Jenis::Parade => {
+                let n = if rinci { 8 } else { 4 };
+                for k in 0..=n {
+                    let y = isi.bottom() - isi.height() * k as f32 / n as f32;
                     paint.hline(isi.x_range(), y, garis);
-                    angka(pos2(isi.left() - 4.0, y), Align2::RIGHT_CENTER, &format!("{}", k * 25));
+                    let t = if rinci { (k * 128).min(1023) } else { k * 25 };
+                    angka(pos2(isi.left() - 4.0, y), Align2::RIGHT_CENTER, &t.to_string());
                 }
             }
             Jenis::Vektor => {
@@ -189,7 +205,10 @@ impl App {
                 angka(r.left_top() + vec2(8.0, 6.0), Align2::LEFT_TOP, "Garis miring = warna kulit");
             }
         }
-        if let Some((g, t)) = s.hasil.as_ref().map(|h| h.mentok).filter(|m| m.0 > 0.005 || m.1 > 0.005) {
+    }
+    fn mentok(&mut self, ui: &mut egui::Ui) {
+        let c = pal(ui.ctx());
+        if let Some((g, t)) = self.preview.as_ref().and_then(|p| p.skop.hasil.as_ref()).map(|h| h.mentok).filter(|m| m.0 > 0.005 || m.1 > 0.005) {
             let mut v = vec![];
             if g > 0.005 {
                 v.push(format!("{:.0}% hitam pekat", (g * 100.0).max(1.0)));

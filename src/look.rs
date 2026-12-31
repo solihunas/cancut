@@ -262,8 +262,56 @@ pub fn wheel(x: f32, y: f32) -> Rgb {
     c.map(|v| (v - l) * r)
 }
 
-fn grade(g: &Grade, c: Rgb) -> Rgb {
+/// Lift, gamma, dan gain satu saluran.
+fn lgg(x: f32, l: f32, m: f32, n: f32) -> f32 {
+    let x = (x + l * (1.0 - x)) * n;
+    if m == 0.0 { x } else { x.max(0.0).powf((-1.5 * m).exp2()) }
+}
+fn utama(u: &Utama, c: Rgb) -> Rgb {
+    let o: Rgb = std::array::from_fn(|i| c[i] + u.offset[i]);
+    let mut c: Rgb = std::array::from_fn(|i| lgg(o[i], u.lift[0] + u.lift[i + 1], u.gamma[0] + u.gamma[i + 1], u.gain[0] * u.gain[i + 1]));
+    let berwarna = u.lift[1..] != [0.0; 3] || u.gamma[1..] != [0.0; 3] || u.gain[1..] != [1.0; 3];
+    if berwarna && u.lum_mix > 0.0 {
+        // Terang yang seharusnya, bila hanya pengatur Y yang dipakai.
+        let y = luma(o.map(|v| lgg(v, u.lift[0], u.gamma[0], u.gain[0])));
+        let d = (y - luma(c)) * u.lum_mix;
+        c = c.map(|v| v + d);
+    }
+    if u.contrast != 1.0 {
+        c = c.map(|v| (v - u.pivot) * u.contrast + u.pivot);
+    }
+    if u.saturation != 1.0 {
+        c = mix([luma(c); 3], c, u.saturation);
+    }
+    if u.hue != 0.0 {
+        // Diputar pada bidang YIQ, sama seperti pengatur Rona.
+        let (y, i, q) = (c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, c[0] * 0.596 - c[1] * 0.274 - c[2] * 0.322, c[0] * 0.211 - c[1] * 0.523 + c[2] * 0.312);
+        let (s, k) = (u.hue * std::f32::consts::PI).sin_cos();
+        let (i, q) = (i * k - q * s, i * s + q * k);
+        c = [y + 0.956 * i + 0.621 * q, y - 0.272 * i - 0.647 * q, y - 1.106 * i + 1.703 * q];
+    }
+    clamp(c)
+}
+fn soft_clip(s: &SoftClip, x: f32) -> f32 {
+    let lebar = (s.high - s.low) * 0.5;
+    // Mendekati batas perlahan; tanpa pelunak langsung dipotong.
+    let atas = |x: f32, batas: f32, w: f32| {
+        let a = batas - w;
+        if w <= 0.0 { x.min(batas) } else if x > a { a + w * (1.0 - (-(x - a) / w).exp()) } else { x }
+    };
+    -atas(-atas(x, s.high, s.high_soft * lebar), -s.low, s.low_soft * lebar)
+}
+/// Warna sesudah seluruh rangkaian node.
+pub fn warnai(g: &Grade, c: Rgb) -> Rgb {
+    crate::simpul::Rencana::baru(g).warna(c)
+}
+
+/// Koreksi satu node.
+pub(crate) fn isi_grade(g: &Grade, c: Rgb) -> Rgb {
     let mut c = c;
+    if g.primaries != Utama::default() {
+        c = utama(&g.primaries, c);
+    }
     if g.wheels != [[0.0; 3]; 3] {
         let l = luma(c).clamp(0.0, 1.0);
         let w = [(1.0 - l) * (1.0 - l), 4.0 * l * (1.0 - l) * 0.6, l * l];
@@ -277,7 +325,11 @@ fn grade(g: &Grade, c: Rgb) -> Rgb {
     }
     if g.curves.iter().any(|c| !c.is_empty()) {
         for i in 0..3 {
-            c[i] = curve(&g.curves[i + 1], curve(&g.curves[0], c[i]));
+            let campur = |j: usize, x: f32| {
+                let y = curve(&g.curves[j], x);
+                if g.curve_mix[j] == 1.0 { y } else { x + (y - x) * g.curve_mix[j] }
+            };
+            c[i] = campur(i + 1, campur(0, c[i]));
         }
     }
     if g.hsl != [[0.0; 3]; 8] {
@@ -290,6 +342,9 @@ fn grade(g: &Grade, c: Rgb) -> Rgb {
         let m = (s * 3.0).min(1.0);
         let n = from_hsl([(h + v[0] * 30.0 * m).rem_euclid(360.0), (s * (1.0 + v[1] * m)).clamp(0.0, 1.0), (l + v[2] * 0.25 * m * (1.0 - (2.0 * l - 1.0).abs())).clamp(0.0, 1.0)]);
         c = n;
+    }
+    if g.soft_clip != [SoftClip::default(); 3] {
+        c = std::array::from_fn(|i| soft_clip(&g.soft_clip[i], c[i]));
     }
     clamp(c)
 }
@@ -316,6 +371,7 @@ const SIZE: usize = 33;
 pub fn bake(filter: Option<&Filter>, g: Option<&Grade>, lut: Option<(&Lut3d, f32)>) -> Lut3d {
     let r = filter.and_then(|f| recipe(&f.name).map(|r| (r, f.amount.clamp(0.0, 1.0))));
     let s = (SIZE - 1) as f32;
+    let g = g.map(crate::simpul::Rencana::baru);
     let data = (0..SIZE * SIZE * SIZE)
         .into_par_iter()
         .map(|i| {
@@ -323,8 +379,8 @@ pub fn bake(filter: Option<&Filter>, g: Option<&Grade>, lut: Option<(&Lut3d, f32
             if let Some((r, k)) = r {
                 c = mix(c, r.apply(c), k);
             }
-            if let Some(g) = g {
-                c = grade(g, c);
+            if let Some(g) = &g {
+                c = g.warna(c);
             }
             if let Some((l, k)) = lut {
                 c = mix(c, sample(l, c), k);

@@ -387,6 +387,10 @@ struct Shared {
     /// Sampel timeline berikutnya yang akan diisi.
     fill: Mutex<i64>,
     level: [AtomicU32; 2],
+    /// Perangkat suara sedang terbuka.
+    ada: AtomicBool,
+    /// Perangkat yang terbuka berhenti sendiri: dicabut, dimatikan, atau perangkat bawaan berganti.
+    putus: AtomicBool,
 }
 /// Jam pemutar. Patokannya jumlah sampel yang benar-benar sudah diambil perangkat, jadi tetap benar
 /// walaupun perangkat meminta suara beberapa potong sekaligus, dan tidak pernah berjalan mundur.
@@ -455,6 +459,8 @@ impl Shared {
             clock: Mutex::new(Clock { running: false, ..Clock::mulai(0, sendiri, Instant::now()) }),
             fill: Mutex::new(0),
             level: Default::default(),
+            ada: AtomicBool::new(false),
+            putus: AtomicBool::new(false),
         }
     }
     fn putar(&self, n: i64, sendiri: bool, kini: Instant) {
@@ -477,24 +483,34 @@ impl Shared {
     }
 }
 
+/// Perangkat suara yang sedang terbuka; ditutup saat dilepas.
+type Aliran = Box<dyn std::any::Any>;
+type Pembuka = Box<dyn Fn(&Arc<Shared>) -> Result<Aliran>>;
+
 pub struct Player {
     s: Arc<Shared>,
-    _stream: Option<cpal::Stream>,
-    pub has_device: bool,
+    aliran: Option<Aliran>,
+    /// None = suara memang dimatikan (tes dan pembuatan gambar).
+    buka: Option<Pembuka>,
+    galat: Option<String>,
+    dicoba: Instant,
 }
 
 const AHEAD: usize = 9600;
+/// Jeda sebelum perangkat suara yang gagal dicoba lagi selama video diputar.
+const COBA_LAGI: Duration = Duration::from_secs(3);
 
 impl Player {
     pub fn new(sound: bool) -> Player {
+        Self::dengan(sound.then(|| Box::new(open) as Pembuka))
+    }
+    fn dengan(buka: Option<Pembuka>) -> Player {
         let s = Arc::new(Shared::baru(false));
-        let stream = if sound { open(s.clone()).ok() } else { None };
-        let has_device = stream.is_some();
         let w = s.clone();
         std::thread::spawn(move || {
             let mut buf = vec![[0f32; 2]; 960];
             while !w.stop.load(Relaxed) {
-                if !w.playing.load(Relaxed) || !has_device || w.queue.lock().unwrap().len() >= AHEAD {
+                if !w.playing.load(Relaxed) || !w.ada.load(Relaxed) || w.queue.lock().unwrap().len() >= AHEAD {
                     std::thread::sleep(Duration::from_millis(4));
                     continue;
                 }
@@ -509,13 +525,58 @@ impl Player {
                 *f += buf.len() as i64;
             }
         });
-        Player { s, _stream: stream, has_device }
+        let mut p = Player { s, aliran: None, buka, galat: None, dicoba: Instant::now() };
+        p.siapkan();
+        p
+    }
+    /// Buka perangkat suara bila belum ada atau sudah terputus.
+    fn siapkan(&mut self) {
+        let Some(buka) = &self.buka else { return };
+        if self.aliran.is_some() && !self.s.putus.load(Relaxed) {
+            return;
+        }
+        // Yang lama ditutup dulu, supaya galatnya tidak menandai perangkat yang baru.
+        self.aliran = None;
+        self.s.putus.store(false, Relaxed);
+        self.dicoba = Instant::now();
+        let galat = match buka(&self.s) {
+            Ok(a) => {
+                self.aliran = Some(a);
+                None
+            }
+            Err(e) => Some(format!("{e:#}")),
+        };
+        self.s.ada.store(self.aliran.is_some(), Relaxed);
+        if galat != self.galat {
+            if let Some(g) = &galat {
+                crate::catatan::catat(&format!("suara pratinjau tidak bisa dibuka: {g}"));
+            }
+            self.galat = galat;
+        }
+    }
+    /// Dipanggil tiap gambar selama diputar: perangkat yang dicabut atau berganti dibuka lagi dari posisi yang sama.
+    pub fn jaga(&mut self) {
+        let rusak = self.s.putus.load(Relaxed) || self.aliran.is_none();
+        if !self.playing() || self.buka.is_none() || !rusak || (self.aliran.is_none() && self.dicoba.elapsed() < COBA_LAGI) {
+            return;
+        }
+        self.siapkan();
+        let kini = Instant::now();
+        self.s.putar(self.s.posisi(kini) as i64, self.aliran.is_none(), kini);
+    }
+    pub fn has_device(&self) -> bool {
+        self.aliran.is_some()
+    }
+    /// Sebab suara tidak terdengar, bila perangkatnya tidak bisa dibuka.
+    pub fn galat(&self) -> Option<&str> {
+        self.galat.as_deref()
     }
     pub fn set_mix(&self, m: Arc<Mix>) {
         *self.s.mix.write().unwrap() = Some(m);
     }
-    pub fn play(&self, from: Ticks) {
-        self.s.putar(from / TICKS_PER_SAMPLE, !self.has_device, Instant::now());
+    pub fn play(&mut self, from: Ticks) {
+        self.siapkan();
+        self.s.putar(from / TICKS_PER_SAMPLE, self.aliran.is_none(), Instant::now());
     }
     pub fn pause(&self) {
         self.s.jeda(Instant::now());
@@ -540,27 +601,47 @@ impl Drop for Player {
     }
 }
 
-fn open(s: Arc<Shared>) -> Result<cpal::Stream> {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    let dev = cpal::default_host().default_output_device().ok_or_else(|| anyhow!("Tidak ada perangkat suara"))?;
-    let cfg = dev.default_output_config()?;
-    if cfg.sample_format() != cpal::SampleFormat::F32 {
-        bail!("Format suara perangkat tidak didukung");
-    }
-    let (rate, ch) = (cfg.sample_rate() as f64, cfg.channels() as usize);
-    let mut keluar = Keluar::baru(rate);
+fn open(s: &Arc<Shared>) -> Result<Aliran> {
+    use cpal::SampleFormat::*;
+    use cpal::traits::{DeviceTrait, HostTrait};
+    let dev = cpal::default_host().default_output_device().ok_or_else(|| anyhow!("tidak ada perangkat suara"))?;
+    let cfg = dev.default_output_config().map_err(|e| anyhow!("pengaturan perangkat tidak terbaca ({:?})", e.kind()))?;
+    let f = cfg.sample_format();
+    // Windows mengubah format sendiri, jadi di sana selalu dikirim F32.
+    let r = match f {
+        I16 if cfg!(not(windows)) => bangun::<i16>(&dev, cfg.config(), s),
+        I32 if cfg!(not(windows)) => bangun::<i32>(&dev, cfg.config(), s),
+        _ => bangun::<f32>(&dev, cfg.config(), s),
+    };
+    // Nama perangkat tidak ikut: sering memuat nama pemiliknya.
+    r.map_err(|e| anyhow!("{:?}, format {f}, {} Hz, {} kanal", e.kind(), cfg.sample_rate(), cfg.channels()))
+}
+fn bangun<T: cpal::SizedSample + cpal::FromSample<f32>>(dev: &cpal::Device, cfg: cpal::StreamConfig, s: &Arc<Shared>) -> std::result::Result<Aliran, cpal::Error> {
+    use cpal::traits::{DeviceTrait, StreamTrait};
+    let (mut keluar, ch, mut buf) = (Keluar::baru(cfg.sample_rate as f64), cfg.channels as usize, vec![]);
+    let (s, g) = (s.clone(), s.clone());
     let stream = dev.build_output_stream(
-        cfg.config(),
-        move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
+        cfg,
+        move |out: &mut [T], info: &cpal::OutputCallbackInfo| {
             let t = info.timestamp();
             let delay = t.playback.checked_duration_since(t.callback).unwrap_or_default().min(Duration::from_millis(400));
-            keluar.isi(&s, out, ch, delay, Instant::now());
+            buf.resize(out.len(), 0.0);
+            keluar.isi(&s, &mut buf, ch, delay, Instant::now());
+            for (o, v) in out.iter_mut().zip(&buf) {
+                *o = T::from_sample(*v);
+            }
         },
-        |_| {},
+        move |e| {
+            use cpal::ErrorKind::*;
+            // Gangguan sesaat tidak menghentikan aliran; selain itu perangkatnya harus dibuka lagi.
+            if !matches!(e.kind(), Xrun | RealtimeDenied | DeviceChanged) && !g.putus.swap(true, Relaxed) {
+                crate::catatan::catat(&format!("suara pratinjau terputus: {:?}", e.kind()));
+            }
+        },
         None,
     )?;
     stream.play()?;
-    Ok(stream)
+    Ok(Box::new(stream))
 }
 
 /// Pengisi suara ke perangkat, dengan perubahan laju sampel bila perlu.
@@ -794,6 +875,78 @@ mod tests {
         assert_eq!(mundur, 0);
         let benar = 499.0 * 20.0 + 15.0 - 380.0;
         assert!((lihat / MS - benar).abs() < 25.0, "jam di {:.0} ms, seharusnya {benar:.0} ms", lihat / MS);
+    }
+
+    /// Perangkat tiruan untuk `Player`: terbuka sesuai `ada`, dan memutar dengan waktu sungguhan sampai dilepas.
+    fn pembuka(ada: Arc<AtomicBool>, dibuka: Arc<AtomicU32>) -> Pembuka {
+        struct Lepas(Arc<AtomicBool>);
+        impl Drop for Lepas {
+            fn drop(&mut self) {
+                self.0.store(true, Relaxed);
+            }
+        }
+        Box::new(move |s| {
+            if !ada.load(Relaxed) {
+                bail!("DeviceBusy");
+            }
+            dibuka.fetch_add(1, Relaxed);
+            let (s, henti) = (s.clone(), Arc::new(AtomicBool::new(false)));
+            let h = henti.clone();
+            std::thread::spawn(move || {
+                let mut k = Keluar::baru(48000.0);
+                while !h.load(Relaxed) && !s.putus.load(Relaxed) {
+                    k.isi(&s, &mut [0f32; 960], 2, Duration::ZERO, Instant::now());
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            });
+            Ok(Box::new(Lepas(henti)))
+        })
+    }
+    fn tunggu(p: &mut Player, ms: u64) {
+        let t = Instant::now();
+        while t.elapsed() < Duration::from_millis(ms) {
+            p.jaga();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// Perangkat suara yang sedang dipakai program lain saat CanCut dibuka dulu membuat pratinjau bisu sampai CanCut ditutup.
+    #[test]
+    fn perangkat_yang_gagal_dicoba_lagi_saat_putar() {
+        let (ada, n) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU32::new(0)));
+        let mut p = Player::dengan(Some(pembuka(ada.clone(), n.clone())));
+        assert!(p.galat().is_some_and(|g| g.contains("DeviceBusy")));
+        // Tanpa suara pun videonya tetap berjalan.
+        p.play(0);
+        tunggu(&mut p, 200);
+        assert!(p.position() > TPS / 10 && n.load(Relaxed) == 0);
+        p.pause();
+        ada.store(true, Relaxed);
+        p.play(0);
+        tunggu(&mut p, 200);
+        assert_eq!((p.galat(), n.load(Relaxed)), (None, 1));
+        assert!(p.position() > TPS / 20, "jam tidak mengikuti perangkat yang baru dibuka");
+    }
+
+    /// Perangkat bawaan berganti, mis. headset dicabut: dulu alirannya mati dan tidak pernah dibuka lagi.
+    #[test]
+    fn perangkat_yang_berganti_dibuka_lagi_dari_posisi_yang_sama() {
+        let (ada, n) = (Arc::new(AtomicBool::new(true)), Arc::new(AtomicU32::new(0)));
+        let mut p = Player::dengan(Some(pembuka(ada.clone(), n.clone())));
+        p.play(10 * TPS);
+        tunggu(&mut p, 300);
+        let tadi = p.position();
+        assert!(tadi > 10 * TPS);
+        p.s.putus.store(true, Relaxed);
+        tunggu(&mut p, 300);
+        let kini = p.position();
+        assert_eq!((n.load(Relaxed), p.galat()), (2, None));
+        assert!(kini > tadi && kini < tadi + TPS, "dari {tadi} ke {kini}");
+        // Tidak ada perangkat pengganti: videonya terus berjalan tanpa suara, dan sebabnya bisa ditampilkan.
+        ada.store(false, Relaxed);
+        p.s.putus.store(true, Relaxed);
+        tunggu(&mut p, 300);
+        assert!(p.position() > kini && p.galat().is_some());
     }
 
     #[test]

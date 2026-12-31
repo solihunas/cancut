@@ -1,8 +1,10 @@
 //! Berkas takarir: baca dan tulis SRT, VTT, LRC, dan TXT berwaktu; cari teks; dan temukan kata pengisi.
+use crate::commands::MIN_CLIP;
 use crate::media::Pcm;
 use crate::model::*;
 use anyhow::{Result, bail};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 pub type Line = (Ticks, Ticks, String);
 
@@ -15,6 +17,74 @@ pub fn decode(b: &[u8]) -> String {
         [0xEF, 0xBB, 0xBF, r @ ..] => String::from_utf8_lossy(r).into_owned(),
         _ => String::from_utf8(b.to_vec()).unwrap_or_else(|_| b.iter().map(|c| *c as char).collect()),
     }
+}
+
+/// Satu jalur subtitle di dalam file video (MKV, MP4, WebM).
+#[derive(Clone, PartialEq, Debug)]
+pub struct Jalur {
+    /// Urutan di antara jalur subtitle, mulai dari 0.
+    pub ke: usize,
+    bahasa: String,
+    judul: String,
+    /// Salah = subtitle berupa gambar (PGS, DVD), yang tidak bisa menjadi teks.
+    pub teks: bool,
+}
+impl Jalur {
+    pub fn label(&self) -> String {
+        let b = match self.bahasa.as_str() {
+            "ind" | "id" => "Indonesia",
+            "eng" | "en" => "Inggris",
+            "jpn" | "ja" => "Jepang",
+            "kor" | "ko" => "Korea",
+            "chi" | "zho" | "zh" => "Mandarin",
+            "may" | "msa" | "ms" => "Melayu",
+            "ara" | "ar" => "Arab",
+            "" | "und" => "",
+            b => b,
+        };
+        let v: Vec<&str> = [b, &self.judul].into_iter().filter(|s| !s.is_empty()).collect();
+        format!("{}. {}", self.ke + 1, if v.is_empty() { "Subtitle".into() } else { v.join(" · ") })
+    }
+}
+/// Jalur subtitle di dalam sebuah video. Kosong bila tidak ada.
+pub fn dalam(video: &Path) -> Result<Vec<Jalur>> {
+    let o = crate::media::tool("ffprobe")?.args(["-v", "error", "-select_streams", "s", "-show_streams", "-of", "json"]).arg(video).output()?;
+    if !o.status.success() {
+        bail!("Subtitle di video ini tidak bisa dibaca");
+    }
+    let j: serde_json::Value = serde_json::from_slice(&o.stdout)?;
+    let isi = |s: &serde_json::Value, k: &str| s["tags"][k].as_str().unwrap_or("").trim().to_string();
+    let gambar = ["hdmv_pgs_subtitle", "dvd_subtitle", "dvb_subtitle", "xsub"];
+    Ok(j["streams"].as_array().into_iter().flatten().enumerate().map(|(ke, s)| Jalur { ke, bahasa: isi(s, "language").to_lowercase(), judul: isi(s, "title"), teks: !gambar.contains(&s["codec_name"].as_str().unwrap_or("")) }).collect())
+}
+/// Isi satu jalur subtitle teks. Seluruh video harus dibaca, jadi file besar perlu waktu.
+pub fn ambil(video: &Path, ke: usize, batal: &AtomicBool) -> Result<Vec<Line>> {
+    let mut c = crate::media::tool("ffmpeg")?;
+    crate::media::background(&mut c).args(["-v", "error", "-i"]).arg(video).args(["-map", &format!("0:s:{ke}"), "-c:s", "srt", "-f", "srt", "-"]);
+    let mut b = vec![];
+    crate::media::run_stream(c, batal, |x| {
+        b.extend_from_slice(x);
+        Ok(())
+    })?;
+    if b.is_empty() {
+        bail!("Subtitle ini kosong");
+    }
+    read(&decode(&b))
+}
+/// Pindahkan waktu subtitle video ke timeline, untuk klip-klip dari video itu. Yang terpotong tidak ikut.
+pub fn ke_timeline(v: &[Line], clips: &[&Clip]) -> Vec<Line> {
+    let mut o: Vec<Line> = vec![];
+    for c in clips {
+        for (s, e, t) in v {
+            let mid = (s + e) / 2;
+            if mid >= c.src_in && mid < c.src_out {
+                let a = c.timeline_time((*s).max(c.src_in));
+                o.push((a, c.timeline_time((*e).min(c.src_out)).max(a + MIN_CLIP), t.clone()));
+            }
+        }
+    }
+    o.sort_by_key(|x| x.0);
+    o
 }
 
 /// Waktu di awal `s`: 1:02, 00:01:02,500, 01:02.50, atau 00:01:02:15 (frame). Mengembalikan sisa teksnya.

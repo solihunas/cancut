@@ -54,6 +54,23 @@ fn wgpu_tidak_menyusun_shader_yang_tidak_dipakai() {
     assert!(!s.instance_descriptor.flags.contains(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL));
 }
 
+/// Issue #1 dan #40: GPU Intel dikenali tanpa memuat driver Vulkan, dan DX12 tetap memilih GPU yang paling kuat.
+#[test]
+fn daftar_gpu_windows_tanpa_vulkan() {
+    let v = sistem::kartu_grafis();
+    println!("  {v:x?}");
+    assert!(!v.is_empty() && v.iter().all(|g| g.0 != 0 && !g.1.is_empty() && !g.1.contains('\0')));
+    let mut d = wgpu::InstanceDescriptor::new_without_display_handle();
+    d.backends = wgpu::Backends::DX12;
+    let i = wgpu::Instance::new(d);
+    let o = wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::HighPerformance, ..Default::default() };
+    let a = pollster::block_on(i.request_adapter(&o)).unwrap().get_info();
+    println!("  DX12 memakai {} ({:?})", a.name, a.device_type);
+    let ada = pollster::block_on(i.enumerate_adapters(wgpu::Backends::DX12));
+    let kuat = ada.iter().any(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu);
+    assert!(!kuat || a.device_type == wgpu::DeviceType::DiscreteGpu, "GPU terpisah tidak dipakai");
+}
+
 /// Issue #40: GPU hilang saat gambar pertama dikirim, dan egui-wgpu panik karena tidak mendapat staging buffer.
 #[test]
 fn gpu_hilang_saat_dibuka_pindah_ke_dx12() {

@@ -243,7 +243,7 @@ pub struct Filter {
 }
 
 /// Gradasi lanjutan: delapan warna HSL, kurva, dan roda warna.
-#[derive(Clone, PartialEq, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Grade {
     /// Merah, jingga, kuning, hijau, toska, biru, ungu, magenta: rona, saturasi, terang (-1..1).
@@ -252,8 +252,98 @@ pub struct Grade {
     pub curves: [Vec<[f32; 2]>; 4],
     /// Bayangan, tengah, terang: arah warna x, y dan terang (-1..1).
     pub wheels: [[f32; 3]; 3],
+    #[serde(skip_serializing_if = "netral")]
+    pub primaries: Utama,
+    /// Kekuatan kurva: gabungan, merah, hijau, biru (0..1).
+    #[serde(skip_serializing_if = "penuh")]
+    pub curve_mix: [f32; 4],
+    /// Merah, hijau, biru.
+    #[serde(skip_serializing_if = "netral")]
+    pub soft_clip: [SoftClip; 3],
+    /// Rangkaian node. Kosong = satu node, yaitu koreksi ini sendiri.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graph: Option<Box<crate::simpul::Rangkaian>>,
+}
+impl Default for Grade {
+    fn default() -> Grade {
+        Grade { hsl: Default::default(), curves: Default::default(), wheels: Default::default(), primaries: Default::default(), curve_mix: [1.0; 4], soft_clip: Default::default(), graph: None }
+    }
+}
+fn netral<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
+}
+fn penuh(v: &[f32; 4]) -> bool {
+    *v == [1.0; 4]
+}
+/// Roda utama. Tiap roda berisi terang (Y), merah, hijau, biru.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Utama {
+    /// -1..1, netral 0.
+    pub lift: [f32; 4],
+    /// -1..1, netral 0.
+    pub gamma: [f32; 4],
+    /// 0..4, netral 1.
+    pub gain: [f32; 4],
+    /// Merah, hijau, biru, -1..1.
+    pub offset: [f32; 3],
+    /// 0..2, netral 1.
+    pub contrast: f32,
+    /// Terang yang tidak berubah saat kontras digeser (0..1).
+    pub pivot: f32,
+    /// 0..2, netral 1.
+    pub saturation: f32,
+    /// -1..1 = setengah putaran ke tiap arah.
+    pub hue: f32,
+    /// 1 = warna roda tidak mengubah terang.
+    pub lum_mix: f32,
+}
+impl Default for Utama {
+    fn default() -> Utama {
+        Utama { lift: [0.0; 4], gamma: [0.0; 4], gain: [1.0; 4], offset: [0.0; 3], contrast: 1.0, pivot: 0.435, saturation: 1.0, hue: 0.0, lum_mix: 1.0 }
+    }
+}
+impl Utama {
+    fn sanitized(self) -> Utama {
+        let k = |v: f32, a: f32, b: f32, d: f32| if v.is_finite() { v.clamp(a, b) } else { d };
+        Utama {
+            lift: self.lift.map(|v| k(v, -1.0, 1.0, 0.0)),
+            gamma: self.gamma.map(|v| k(v, -1.0, 1.0, 0.0)),
+            gain: self.gain.map(|v| k(v, 0.0, 4.0, 1.0)),
+            offset: self.offset.map(|v| k(v, -1.0, 1.0, 0.0)),
+            contrast: k(self.contrast, 0.0, 2.0, 1.0),
+            pivot: k(self.pivot, 0.0, 1.0, 0.435),
+            saturation: k(self.saturation, 0.0, 2.0, 1.0),
+            hue: k(self.hue, -1.0, 1.0, 0.0),
+            lum_mix: k(self.lum_mix, 0.0, 1.0, 1.0),
+        }
+    }
+}
+/// Batas gelap dan terang sebuah warna, dengan pelunaknya (0..1).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SoftClip {
+    pub low: f32,
+    pub low_soft: f32,
+    pub high: f32,
+    pub high_soft: f32,
+}
+impl Default for SoftClip {
+    fn default() -> SoftClip {
+        SoftClip { low: 0.0, low_soft: 0.0, high: 1.0, high_soft: 0.0 }
+    }
+}
+impl SoftClip {
+    fn sanitized(self) -> SoftClip {
+        let k = |v: f32, a: f32, b: f32, d: f32| if v.is_finite() { v.clamp(a, b) } else { d };
+        SoftClip { low: k(self.low, 0.0, 0.45, 0.0), low_soft: k(self.low_soft, 0.0, 1.0, 0.0), high: k(self.high, 0.55, 1.0, 1.0), high_soft: k(self.high_soft, 0.0, 1.0, 0.0) }
+    }
 }
 pub const HUES: [&str; 8] = ["Merah", "Jingga", "Kuning", "Hijau", "Toska", "Biru", "Ungu", "Magenta"];
+/// Koreksi dari file proyek. Yang sah tidak berubah; rangkaian yang melingkar atau terlalu panjang dirapikan.
+pub(crate) fn grade_rapi<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Grade>, D::Error> {
+    Ok(Option::<Grade>::deserialize(d)?.map(|g| g.sanitized()))
+}
 impl Grade {
     pub fn is_empty(&self) -> bool {
         *self == Grade::default()
@@ -262,6 +352,10 @@ impl Grade {
         let k = |v: f32| if v.is_finite() { v.clamp(-1.0, 1.0) } else { 0.0 };
         let mut g = self.clone();
         g.hsl.iter_mut().flatten().chain(g.wheels.iter_mut().flatten()).for_each(|v| *v = k(*v));
+        g.primaries = g.primaries.sanitized();
+        g.curve_mix = g.curve_mix.map(|v| if v.is_finite() { v.clamp(0.0, 1.0) } else { 1.0 });
+        g.soft_clip = g.soft_clip.map(SoftClip::sanitized);
+        g.graph = g.graph.as_ref().and_then(|r| r.sanitized()).map(Box::new);
         for c in &mut g.curves {
             c.retain(|p| p[0].is_finite() && p[1].is_finite());
             c.iter_mut().flatten().for_each(|v| *v = v.clamp(0.0, 1.0));

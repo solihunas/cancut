@@ -90,6 +90,8 @@ pub struct Settings {
     pub agent_laju: String,
     /// Grafik warna yang ditampilkan: "histogram", "waveform", atau "vectorscope"; kosong = mati.
     pub scopes: String,
+    /// Layar Warna (mode lanjutan) terbuka. Mati sampai pengguna membukanya.
+    pub warna_lanjutan: bool,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -116,6 +118,7 @@ impl Default for Settings {
             gemini_setuju: false,
             agent_laju: "normal".into(),
             scopes: String::new(),
+            warna_lanjutan: false,
         }
     }
 }

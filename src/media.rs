@@ -128,6 +128,20 @@ fn ratio(s: &str) -> f64 {
 /// Pesan FFmpeg untuk MP4/MOV yang indeksnya belum ada.
 const CUT: &str = "moov atom not found";
 
+/// Nama kodek gambar sebuah file, untuk ditampilkan. Kosong bila tidak terbaca.
+pub fn kodek(path: &Path) -> String {
+    let Ok(mut c) = tool("ffprobe") else { return String::new() };
+    let o = c.args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0"]).arg(path).output();
+    let n = o.map(|o| String::from_utf8_lossy(&o.stdout).trim().trim_end_matches(',').to_lowercase()).unwrap_or_default();
+    match n.as_str() {
+        "h264" => "H.264".into(),
+        "hevc" => "H.265".into(),
+        "mjpeg" => "JPEG".into(),
+        "mpeg4" => "MPEG-4".into(),
+        "prores" => "ProRes".into(),
+        n => n.to_uppercase(),
+    }
+}
 pub fn probe(path: &Path) -> Result<Media> {
     let meta = std::fs::metadata(path).with_context(|| format!("File tidak bisa dibuka: {}", path.display()))?;
     if !meta.is_file() {

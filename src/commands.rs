@@ -1,6 +1,7 @@
 //! Daftar perintah editor. Antarmuka dan Agent AI memakai perintah yang sama,
 //! dan semuanya lewat satu pintu (`Editor::apply`) sehingga selalu bisa di-undo.
 use crate::model::*;
+use crate::simpul;
 use anyhow::{Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -259,6 +260,93 @@ fn d_text() -> f64 {
     3.0
 }
 
+/// Bagian koreksi warna yang diubah.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ColorSet {
+    /// Terang, merah, hijau, biru.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lift: Option<[f32; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gamma: Option<[f32; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gain: Option<[f32; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[f32; 3]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contrast: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pivot: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saturation: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hue: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lum_mix: Option<f32>,
+    /// Gabungan, merah, hijau, biru.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curves: Option<[Vec<[f32; 2]>; 4]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub curve_mix: Option<[f32; 4]>,
+    /// Berlaku untuk merah, hijau, dan biru sekaligus.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub soft_clip: Option<SoftClip>,
+}
+impl ColorSet {
+    fn apply(&self, g: &mut Grade) -> Result<()> {
+        let u = &mut g.primaries;
+        for (v, d, a, b, n) in [(&self.lift, &mut u.lift, -1.0, 1.0, "Lift"), (&self.gamma, &mut u.gamma, -1.0, 1.0, "Gamma"), (&self.gain, &mut u.gain, 0.0, 4.0, "Gain")] {
+            if let Some(v) = v {
+                for k in 0..4 {
+                    d[k] = num(v[k], a, b, n)?;
+                }
+            }
+        }
+        if let Some(v) = &self.offset {
+            for k in 0..3 {
+                u.offset[k] = num(v[k], -1.0, 1.0, "Offset")?;
+            }
+        }
+        for (v, d, a, b, n) in [(self.contrast, &mut u.contrast, 0.0, 2.0, "Kontras"), (self.pivot, &mut u.pivot, 0.0, 1.0, "Pivot"), (self.saturation, &mut u.saturation, 0.0, 2.0, "Saturasi"), (self.hue, &mut u.hue, -1.0, 1.0, "Rona"), (self.lum_mix, &mut u.lum_mix, 0.0, 1.0, "Campuran terang")] {
+            if let Some(v) = v {
+                *d = num(v, a, b, n)?;
+            }
+        }
+        if let Some(v) = &self.curves {
+            for p in v.iter().flatten().flatten() {
+                num(*p, 0.0, 1.0, "Titik kurva")?;
+            }
+            g.curves = v.clone();
+        }
+        if let Some(v) = &self.curve_mix {
+            for k in 0..4 {
+                g.curve_mix[k] = num(v[k], 0.0, 1.0, "Kekuatan kurva")?;
+            }
+        }
+        if let Some(s) = &self.soft_clip {
+            num(s.low, 0.0, 0.45, "Soft Clip low")?;
+            num(s.high, 0.55, 1.0, "Soft Clip high")?;
+            num(s.low_soft, 0.0, 1.0, "Soft Clip low_soft")?;
+            num(s.high_soft, 0.0, 1.0, "Soft Clip high_soft")?;
+            g.soft_clip = [*s; 3];
+        }
+        Ok(())
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeAction {
+    AddSerial,
+    AddParallel,
+    Delete,
+    On,
+    Off,
+    Rename,
+    Clear,
+    Connect,
+    Disconnect,
+}
+
 /// Semua waktu dalam detik.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
@@ -312,6 +400,9 @@ pub enum Command {
     CutToBeat { track: u64, #[serde(default = "d_beat")] min: f64 },
     /// Kecilkan musik saat ada ucapan di klip lain.
     Duck { clip: u64, #[serde(default = "d_duck")] level: f32 },
+    /// Roda, kurva, dan Soft Clip satu node. Yang tidak disebut tidak berubah.
+    SetColorGrade { clip: u64, #[serde(default)] node: Option<u32>, set: Box<ColorSet> },
+    EditNode { clip: u64, action: NodeAction, #[serde(default)] node: Option<u32>, #[serde(default)] to: Option<u32>, #[serde(default)] name: Option<String> },
     AutoColor { clip: u64 },
     MatchColor { clip: u64, reference: u64 },
     SplitScenes { clip: u64 },
@@ -349,6 +440,8 @@ pub const AGENT_COMMANDS: &[(&str, &str, &str)] = &[
     ("set_transition", "Transisi di awal klip. Pilih `kind` dari daftar NAMA TRANSISI.", r#"{"cmd":"set_transition","clip":8,"kind":"dissolve","duration":0.6}"#),
     ("set_clip", "Ubah properti klip: volume, muted, fade_in, fade_out, video_fade_in, video_fade_out, speed (0.1..100), x, y, scale, rotation, opacity, flip_h, flip_v, crop, color {exposure,brightness,contrast,saturation,brilliance,temperature,tint,hue,highlights,shadows,sharpen,vignette,fade,grain,hdr} (-1..1), denoise_audio, stabilize, motion_blur, skin, skin_bright, skin_tone, blend, filter {name,amount}, fx [{kind,amount,speed}] (maks 4), anim_in/anim_out/anim_loop {kind,duration}, sound {voice,pitch,vocals,eq,level,enhance}. Nama filter dan fx ada di daftar NAMA FILTER dan NAMA EFEK (body_* hanya untuk video yang ada orangnya). anim: fade, slide_left, slide_right, slide_up, slide_down, zoom_in, zoom_out, spin, bounce, blur, typewriter (teks); anim_loop: pulse, sway, float, shake, rotate, heartbeat.", r#"{"cmd":"set_clip","clip":10,"set":{"volume":0.25,"filter":{"name":"sinema","amount":0.7},"anim_in":{"kind":"zoom_in","duration":0.5}}}"#),
     ("add_adjustment", "Lapisan penyesuaian: filter, warna, atau efek untuk semua gambar di rentang waktu itu. Isi set sama dengan set_clip.", r#"{"cmd":"add_adjustment","start":0,"duration":10,"set":{"filter":{"name":"film_hangat","amount":0.6}}}"#),
+    ("set_color_grade", "Koreksi warna lanjutan pada satu node (tanpa `node` = node 1). Hanya yang disebut yang berubah. lift (gelap), gamma (tengah), gain (terang) = [terang, merah, hijau, biru]; lift dan gamma -1..1 netral 0, gain 0..4 netral 1; offset [merah, hijau, biru] -1..1 netral 0; contrast 0..2 netral 1; pivot 0..1 bawaan 0.435; saturation 0..2 netral 1; hue -1..1 netral 0; lum_mix 0..1; curves [semua, merah, hijau, biru] berisi titik [masuk, keluar] 0..1, [] = lurus; curve_mix 4 angka 0..1; soft_clip {low 0..0.45, low_soft 0..1, high 0.55..1, high_soft 0..1}. Ubah sedikit-sedikit: 0.02 sampai 0.1 sudah terlihat.", r#"{"cmd":"set_color_grade","clip":7,"node":1,"set":{"lift":[-0.02,0,0,0.02],"gain":[1.05,1.04,1,0.97],"contrast":1.1}}"#),
+    ("edit_node", "Atur rangkaian node warna sebuah klip. action: add_serial (sesudah `node`), add_parallel (sejajar `node`), delete, on, off, rename (`name`), clear, connect dan disconnect (`node` ke `to`; 0 = gambar masuk, 255 = hasil akhir). Paling banyak 12 node. Hasilnya nomor node baru.", r#"{"cmd":"edit_node","clip":7,"action":"add_serial","node":1}"#),
     ("auto_color", "Perbaiki terang dan keseimbangan warna klip secara otomatis.", r#"{"cmd":"auto_color","clip":7}"#),
     ("match_color", "Samakan warna klip dengan klip acuan.", r#"{"cmd":"match_color","clip":8,"reference":7}"#),
     ("add_beats", "Cari ketukan musik di sebuah klip dan jadikan penanda timeline.", r#"{"cmd":"add_beats","clip":10}"#),
@@ -624,6 +717,8 @@ pub fn label(c: &Command) -> String {
         AddBeats { .. } => "Cari ketukan",
         CutToBeat { .. } => "Potong mengikuti ketukan",
         Duck { .. } => "Kecilkan musik saat bicara",
+        SetColorGrade { .. } => "Atur roda dan kurva",
+        EditNode { .. } => "Ubah node warna",
         AutoColor { .. } => "Warna otomatis",
         MatchColor { .. } => "Cocokkan warna",
         SplitScenes { .. } => "Potong per adegan",
@@ -1432,6 +1527,47 @@ fn run(p: &mut Project, cmd: &Command, sv: &dyn Services) -> Result<Value> {
         SetClip { clip, set } => {
             patch(p, *clip, set)?;
             Ok(Value::Null)
+        }
+        SetColorGrade { clip, node, set } => {
+            if p.find(*clip).is_some_and(|(t, _)| t.kind != TrackKind::Video) {
+                bail!("Koreksi warna hanya untuk klip video, gambar, atau lapisan penyesuaian");
+            }
+            let c = need(p, *clip)?;
+            let mut g = c.grade.clone().unwrap_or_default();
+            let n = node.unwrap_or(simpul::POKOK);
+            let Some(isi) = simpul::isi_mut(&mut g, n) else { bail!("Node {n} tidak ada di klip {clip}") };
+            set.apply(isi)?;
+            c.grade = Some(g.sanitized()).filter(|g| !g.is_empty());
+            Ok(Value::Null)
+        }
+        EditNode { clip, action, node, to, name } => {
+            if p.find(*clip).is_some_and(|(t, _)| t.kind != TrackKind::Video) {
+                bail!("Node warna hanya untuk klip video, gambar, atau lapisan penyesuaian");
+            }
+            let c = need(p, *clip)?;
+            let mut g = c.grade.clone().unwrap_or_default();
+            let n = node.unwrap_or(simpul::POKOK);
+            let koreksi = simpul::semua(&g).iter().any(|t| t.id == n);
+            if !koreksi && !matches!(action, NodeAction::Connect | NodeAction::Disconnect) {
+                bail!("Node {n} tidak ada di klip {clip}");
+            }
+            let mut hasil = n;
+            match action {
+                NodeAction::AddSerial | NodeAction::AddParallel => hasil = simpul::tambah(&mut g, n, *action == NodeAction::AddParallel)?,
+                NodeAction::Delete => {
+                    simpul::hapus(&mut g, n)?;
+                    hasil = simpul::POKOK;
+                }
+                NodeAction::On | NodeAction::Off => simpul::matikan(&mut g, n, *action == NodeAction::Off),
+                NodeAction::Rename => simpul::namai(&mut g, n, name.as_deref().unwrap_or("")),
+                NodeAction::Clear => simpul::kosongkan(&mut g, n),
+                NodeAction::Connect | NodeAction::Disconnect => {
+                    let Some(ke) = *to else { bail!("Sebutkan `to`, node tujuannya") };
+                    if *action == NodeAction::Connect { simpul::sambung(&mut g, n, ke)? } else { simpul::putus(&mut g, n, ke) }
+                }
+            }
+            c.grade = Some(g.sanitized()).filter(|g| !g.is_empty());
+            Ok(json!({ "node": hasil }))
         }
         SetText { clip, set } => {
             match &mut need(p, *clip)?.content {

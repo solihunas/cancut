@@ -924,7 +924,8 @@ pub struct Clip {
     pub anim_loop: Option<Anim>,
     #[serde(default)]
     pub filter: Option<Filter>,
-    #[serde(default)]
+    /// Dirapikan saat dibaca, jadi file dari mana pun (beranda, impor, cloud, cadangan) aman digambar.
+    #[serde(default, deserialize_with = "crate::style::grade_rapi")]
     pub grade: Option<Grade>,
     /// Penghalus kulit, 0..1.
     #[serde(default)]

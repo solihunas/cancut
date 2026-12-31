@@ -3,7 +3,7 @@ use super::theme::{bold, pal, wide};
 use super::{App, Msg, Tab, clock};
 use crate::commands::{Command, SubtitleItem, TextPatch};
 use crate::model::*;
-use crate::takarir::{self, Cut, score};
+use crate::takarir::{self, Cut, Jalur, score};
 use eframe::egui::{self, Color32, RichText, Sense};
 use egui_phosphor::regular as ic;
 use std::collections::BTreeSet;
@@ -17,10 +17,25 @@ pub(crate) struct State {
     /// Klip dan bagian yang tidak ikut dibuang.
     spare: (u64, BTreeSet<Ticks>),
     listening: Option<u64>,
+    /// Video yang subtitle di dalamnya sedang dicari atau diambil.
+    mengambil: bool,
+    /// Pilihan bila sebuah video membawa beberapa subtitle.
+    jalur: Option<(u64, Vec<Jalur>)>,
+}
+impl State {
+    /// Proyeknya berganti: hasil yang masih dicari tidak akan dipakai.
+    pub(super) fn lupakan_video(&mut self) {
+        (self.mengambil, self.jalur) = (false, None);
+    }
+}
+/// Hasil mencari subtitle di dalam video.
+pub(crate) enum Dalam {
+    Pilih(Vec<Jalur>),
+    Isi(Vec<takarir::Line>),
 }
 impl Default for State {
     fn default() -> Self {
-        State { query: String::new(), gap: 0.7, pauses: true, spare: Default::default(), listening: None }
+        State { query: String::new(), gap: 0.7, pauses: true, spare: Default::default(), listening: None, mengambil: false, jalur: None }
     }
 }
 
@@ -51,6 +66,102 @@ impl App {
                 if any && ui.button(l).clicked() {
                     self.save_small(&format!("{}.{ext}", self.p.name), name, ext, f(&self.p).as_bytes());
                 }
+            }
+        });
+        self.dari_video(ui);
+    }
+
+    // ---------- Subtitle di dalam video ----------
+
+    /// Klip dari video yang subtitle-nya diambil: yang dipilih, atau semua klip video pertama di timeline.
+    fn klip_video(&self) -> Option<(Media, Vec<u64>)> {
+        let p = &self.p;
+        let video = |c: &Clip| c.media_id().and_then(|m| p.media(m)).filter(|m| m.kind == MediaKind::Video);
+        let pilih = self.selection.iter().filter_map(|id| p.clip(*id)).find(|c| video(c).is_some());
+        let semua = || p.tracks.iter().filter(|t| t.kind == TrackKind::Video).flat_map(|t| &t.clips);
+        let m = video(pilih.or_else(|| semua().find(|c| video(c).is_some()))?)?.clone();
+        let v = semua().filter(|c| c.media_id() == Some(m.id) && (pilih.is_none() || self.selection.contains(&c.id))).map(|c| c.id).collect();
+        Some((m, v))
+    }
+    fn dari_video(&mut self, ui: &mut egui::Ui) {
+        let Some((m, _)) = self.klip_video() else { return };
+        if self.naskah.mengambil {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("Membaca subtitle di dalam video…");
+            });
+            return;
+        }
+        if ui.button(format!("{} Ambil subtitle dari dalam video", ic::FILE_VIDEO)).on_hover_text(format!("Untuk video yang membawa subtitle sendiri, misalnya MKV: {}", m.name)).clicked() {
+            self.ambil_dari_video(&m, None);
+        }
+        let Some((id, v)) = self.naskah.jalur.clone().filter(|j| j.0 == m.id) else { return };
+        ui.label("Pilih subtitle:");
+        for j in v {
+            let b = ui.add_enabled(j.teks, egui::Button::new(j.label())).on_disabled_hover_text("Berupa gambar, tidak bisa menjadi teks");
+            if b.clicked() && id == m.id {
+                self.ambil_dari_video(&m, Some(j.ke));
+            }
+        }
+    }
+    /// `ke` None = cari dulu; bila hanya ada satu subtitle teks, langsung diambil.
+    fn ambil_dari_video(&mut self, m: &Media, ke: Option<usize>) {
+        (self.naskah.mengambil, self.naskah.jalur) = (true, None);
+        let (f, at, id) = (PathBuf::from(&m.path), self.opened, m.id);
+        self.background(
+            format!("Subtitle {}", m.name),
+            move |_, j| {
+                let ke = match ke {
+                    Some(k) => k,
+                    None => {
+                        let v = takarir::dalam(&f)?;
+                        match v.iter().filter(|j| j.teks).collect::<Vec<_>>()[..] {
+                            [satu] => satu.ke,
+                            _ => return Ok(Dalam::Pilih(v)),
+                        }
+                    }
+                };
+                Ok(Dalam::Isi(takarir::ambil(&f, ke, &j.cancel)?))
+            },
+            move |r| Msg::Dalam(at, id, r),
+        );
+    }
+    pub(crate) fn subtitle_video(&mut self, media: u64, r: Result<Dalam, String>) {
+        self.naskah.mengambil = false;
+        let v = match r {
+            Ok(Dalam::Isi(v)) => v,
+            Ok(Dalam::Pilih(v)) if v.is_empty() => return self.fail("Video ini tidak membawa subtitle di dalamnya"),
+            Ok(Dalam::Pilih(v)) if v.iter().all(|j| !j.teks) => return self.fail("Subtitle di video ini berupa gambar (PGS atau DVD), jadi tidak bisa menjadi teks. Impor file SRT, atau pakai subtitle otomatis."),
+            Ok(Dalam::Pilih(v)) => {
+                self.naskah.jalur = Some((media, v));
+                return;
+            }
+            Err(e) => return self.fail(e),
+        };
+        let p = self.p.clone();
+        let Some((m, ids)) = self.klip_video().filter(|k| k.0.id == media) else { return self.fail("Pilih lagi klip videonya, lalu ulangi") };
+        let clips: Vec<&Clip> = ids.iter().filter_map(|id| p.clip(*id)).collect();
+        let items: Vec<SubtitleItem> = takarir::ke_timeline(&v, &clips).into_iter().map(|(a, b, text)| SubtitleItem { start: secs(a), end: secs(b), text }).collect();
+        let n = items.len();
+        if n == 0 {
+            return self.fail(format!("Subtitle {} tidak ada yang jatuh di bagian yang dipakai", m.name));
+        }
+        if self.run(Command::AddSubtitles { items, style: Default::default() }).is_some() {
+            self.say(format!("{n} baris subtitle diambil dari video"));
+            self.sub.insert(Tab::Subtitle, 1);
+        }
+    }
+    /// Beri tahu bila MKV yang baru diimpor membawa subtitle. Dibaca di latar, dan diam bila tidak ada.
+    pub(crate) fn kabari_subtitle(&self, m: &Media) {
+        if m.kind != MediaKind::Video || !m.name.to_lowercase().ends_with(".mkv") {
+            return;
+        }
+        let (f, tx, lib, at) = (PathBuf::from(&m.path), self.tx.clone(), self.lib.clone(), self.opened);
+        std::thread::spawn(move || {
+            let n = takarir::dalam(&f).map_or(0, |v| v.iter().filter(|j| j.teks).count());
+            if n > 0 {
+                let _ = tx.send(Msg::AdaSubtitle(at, n));
+                lib.ping();
             }
         });
     }

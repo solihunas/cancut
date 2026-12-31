@@ -114,6 +114,9 @@ impl App {
             self.side = v[0].0;
         }
         tabs(ui, &v, &mut self.side, 12.5);
+        if self.mode_warna() && !t.locked {
+            return self.warna_hp(ui, &cl);
+        }
         ui.separator();
         ui.horizontal(|ui| {
             ui.add(egui::Label::new(RichText::new(clip_name(&p, &cl)).color(c.dim).small()).truncate()).on_hover_text(format!("{} sampai {} · {:.2} dtk", clock(cl.start), clock(cl.end()), secs(cl.duration())));
@@ -144,6 +147,7 @@ impl App {
             self.page.insert(self.side, page);
         }
         if self.side == Side::Color {
+            self.catatan_lanjutan(ui, &cl);
             self.skop(ui);
         }
         egui::ScrollArea::vertical().id_salt(("atur", self.side, page)).auto_shrink(false).show(ui, |ui| {
@@ -1095,7 +1099,7 @@ impl App {
         }
     }
 
-    fn color(&mut self, ui: &mut egui::Ui, cl: &Clip, media: bool) {
+    pub(super) fn color(&mut self, ui: &mut egui::Ui, cl: &Clip, media: bool) {
         let d = Default::default;
         let k = cl.color;
         if media {
@@ -1129,6 +1133,10 @@ impl App {
         });
         section(ui, "Terang", true, |ui| {
             for q in [Prop::Exposure, Prop::Brightness, Prop::Contrast] {
+                // Layar Warna punya kontras sendiri dengan pivot; yang lama hanya tampil bila sudah dipakai.
+                if q == Prop::Contrast && self.mode_warna() && k.contrast == 0.0 && !cl.keys.contains_key(&q) {
+                    continue;
+                }
                 self.prop(ui, cl, q, -1.0..=1.0, Unit::Percent);
             }
             self.value(ui, cl.id, "Kecemerlangan", k.brilliance, -1.0..=1.0, Unit::Percent, |v| ClipPatch { color: Some(ColorAdj { brilliance: v, ..k }), ..d() });
@@ -1168,10 +1176,13 @@ impl App {
         });
     }
 
-    fn set_grade(&mut self, id: u64, g: Grade, key: &str) {
-        self.patch(id, ClipPatch { grade: Some((!g.is_empty()).then_some(g)), ..Default::default() }, key);
+    pub(super) fn set_grade(&mut self, id: u64, g: Grade, key: &str) {
+        // Di layar Warna, `g` adalah isi node yang dipilih.
+        let g = self.ke_node(id, g);
+        let key = self.kunci_node(id, key);
+        self.patch(id, ClipPatch { grade: Some((!g.is_empty()).then_some(g)), ..Default::default() }, &key);
     }
-    fn hsl(&mut self, ui: &mut egui::Ui, cl: &Clip) {
+    pub(super) fn hsl(&mut self, ui: &mut egui::Ui, cl: &Clip) {
         let c = pal(ui.ctx());
         const DOTS: [[u8; 3]; 8] = [[232, 66, 66], [240, 146, 52], [238, 212, 60], [84, 190, 84], [66, 200, 200], [70, 120, 232], [142, 88, 224], [226, 84, 180]];
         let id = ui.scope_id().with("rona");
@@ -1220,15 +1231,25 @@ impl App {
         segments(ui, &[(0, "Semua"), (1, "Merah"), (2, "Hijau"), (3, "Biru")], &mut i);
         ui.data_mut(|m| m.insert_temp(id, i));
         let g = cl.grade.clone().unwrap_or_default();
+        let side = ui.available_width().min(300.0);
+        let (r, resp) = ui.allocate_exact_size(vec2(side, side * 0.8), Sense::click_and_drag());
+        ui.painter().rect_filled(r, 6, c.raised);
+        self.kanvas_kurva(ui, cl, i, r, resp, c);
+        note(ui, "Tarik garis untuk menambah titik. Klik dua kali pada titik untuk menghapusnya.");
+        if ui.button("Atur ulang kurva").clicked() {
+            self.set_grade(cl.id, Grade { curves: Default::default(), ..g }, "kurva-ulang");
+            self.seal();
+        }
+    }
+    /// Kurva saluran `i` di dalam `r`, bisa ditarik.
+    pub(super) fn kanvas_kurva(&mut self, ui: &mut egui::Ui, cl: &Clip, i: usize, r: egui::Rect, resp: egui::Response, c: Palette) {
+        let g = cl.grade.clone().unwrap_or_default();
         let mut pts = g.curves[i].clone();
         if pts.is_empty() {
             pts = vec![[0.0, 0.0], [1.0, 1.0]];
         }
-        let side = ui.available_width().min(300.0);
-        let (r, resp) = ui.allocate_exact_size(vec2(side, side * 0.8), Sense::click_and_drag());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, true, "Kurva warna"));
         let paint = ui.painter_at(r);
-        paint.rect_filled(r, 6, c.raised);
         let q = r.shrink(10.0);
         for k in 1..4 {
             let t = k as f32 / 4.0;
@@ -1239,9 +1260,10 @@ impl App {
         let from = |p: egui::Pos2| [((p.x - q.left()) / q.width()).clamp(0.0, 1.0), ((q.bottom() - p.y) / q.height()).clamp(0.0, 1.0)];
         let col = [c.text, Color32::from_rgb(240, 90, 90), Color32::from_rgb(70, 190, 90), Color32::from_rgb(90, 140, 250)][i];
         let line: Vec<_> = (0..=64).map(|k| k as f32 / 64.0).map(|x| to([x, curve(&pts, x)])).collect();
-        paint.add(egui::Shape::line(line, Stroke::new(2.0, col)));
+        paint.add(egui::Shape::line(line, Stroke::new(if self.layar_warna() { 1.4 } else { 2.0 }, col)));
         for p in &pts {
-            paint.circle(to(*p), 4.5, c.panel, Stroke::new(2.0, col));
+            let (r, t) = if self.layar_warna() { (3.2, 1.3) } else if self.small { (6.5, 2.0) } else { (4.5, 2.0) };
+            paint.circle(to(*p), r, c.panel, Stroke::new(t, col));
         }
         let held = resp.id.with("titik");
         let mut out = None;
@@ -1283,13 +1305,8 @@ impl App {
         if resp.drag_stopped() {
             self.seal();
         }
-        note(ui, "Tarik garis untuk menambah titik. Klik dua kali pada titik untuk menghapusnya.");
-        if ui.button("Atur ulang kurva").clicked() {
-            self.set_grade(cl.id, Grade { curves: Default::default(), ..g }, "kurva-ulang");
-            self.seal();
-        }
     }
-    fn wheels(&mut self, ui: &mut egui::Ui, cl: &Clip, c: Palette) {
+    pub(super) fn wheels(&mut self, ui: &mut egui::Ui, cl: &Clip, c: Palette) {
         let g = cl.grade.clone().unwrap_or_default();
         let d = ((ui.available_width() - 20.0) / 3.0).floor();
         ui.horizontal(|ui| {
@@ -1358,7 +1375,7 @@ impl App {
         }
     }
 
-    fn effects(&mut self, ui: &mut egui::Ui, cl: &Clip) {
+    pub(super) fn effects(&mut self, ui: &mut egui::Ui, cl: &Clip) {
         let c = pal(ui.ctx());
         if cl.fx.is_empty() {
             ui.label(RichText::new("Belum ada efek di klip ini.").color(c.dim));
@@ -1390,6 +1407,7 @@ impl App {
         }
         if cl.fx.len() < MAX_FX && ui.button(format!("{} Tambah efek", ic::PLUS)).clicked() {
             self.tab = Tab::Effect;
+            self.warna.pengaturan = false;
         }
     }
 }

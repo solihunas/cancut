@@ -25,6 +25,7 @@ pub mod skop;
 mod suara;
 pub mod tempel;
 pub mod theme;
+mod warna;
 mod timeline;
 mod updates;
 pub use awal::Start;
@@ -173,6 +174,10 @@ pub(crate) enum Msg {
     Hits(Result<(Vec<crate::pustaka::Hit>, u64), String>),
     Rights(Result<Vec<(String, crate::pustaka::Rights, String)>, String>),
     Lyrics(u64, Result<Vec<(Ticks, Ticks, String)>, String>),
+    /// Subtitle dari dalam video: (proyek, media, hasil).
+    Dalam(u64, u64, Result<naskah::Dalam, String>),
+    /// MKV yang baru diimpor membawa sekian subtitle teks.
+    AdaSubtitle(u64, usize),
     /// Media dari tombol + dan Overlay di HP.
     Placed(u64, bool, Result<Vec<Media>, String>),
 }
@@ -197,6 +202,8 @@ pub struct App {
     seen_revision: u64,
     mix_state: (u64, u64),
     pub(crate) player: Player,
+    /// Galat suara yang sudah diberitahukan.
+    galat_suara: Option<String>,
     mixer: Arc<Mixer>,
     pub playhead: Ticks,
     pub selection: Vec<u64>,
@@ -262,6 +269,7 @@ pub struct App {
     pub(crate) bicara: bicara::Bicara,
     pub(crate) prompter: suara::Prompter,
     pub(crate) naskah: naskah::State,
+    pub(crate) warna: warna::State,
     pub(crate) konversi: konversi::State,
     /// Klip yang diketuk menambah pilihan, bukan menggantinya (HP).
     pub(crate) multi: bool,
@@ -305,6 +313,7 @@ impl App {
             seen_revision: 0,
             mix_state: (u64::MAX, 0),
             player: Player::new(o.sound),
+            galat_suara: None,
             mixer: Default::default(),
             playhead: 0,
             selection: vec![],
@@ -355,6 +364,7 @@ impl App {
             bicara: Default::default(),
             prompter: Default::default(),
             naskah: Default::default(),
+            warna: Default::default(),
             konversi: Default::default(),
             multi: false,
             logo: {
@@ -459,6 +469,7 @@ impl App {
         let mut last = None;
         for m in v {
             self.lib.asset(&m);
+            self.kabari_subtitle(&m);
             let seen = m.kind != MediaKind::Audio;
             let Some(id) = self.run_merged(Command::AddMedia { media: m }, key.clone()).and_then(|v| v["media"].as_u64()) else { break };
             let lift = over && seen;
@@ -709,6 +720,7 @@ impl App {
     pub(crate) fn open(&mut self, p: Project) {
         self.player.pause();
         self.opened += 1;
+        self.naskah.lupakan_video();
         self.importing = 0;
         self.starting = None;
         for m in &p.media {
@@ -728,6 +740,7 @@ impl App {
         self.playhead = 0;
         self.tl = Default::default();
         self.tl.fit = true;
+        self.warna.proyek_baru();
         // Agent yang masih bekerja untuk proyek sebelumnya dihentikan.
         self.agent.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
         self.agent.reset();
@@ -760,6 +773,7 @@ impl App {
 
     fn tick(&mut self, ctx: &egui::Context) {
         self.small = App::small(ctx);
+        self.tema_warna(ctx);
         if crate::grafis::gambar(self.effects_ready()) {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
@@ -773,6 +787,7 @@ impl App {
                     match r {
                         Ok(m) => {
                             self.lib.asset(&m);
+                            self.kabari_subtitle(&m);
                             self.run(Command::AddMedia { media: m });
                         }
                         Err(e) => self.fail(e),
@@ -791,6 +806,9 @@ impl App {
                 Msg::Hits(r) => self.hits(r),
                 Msg::Rights(r) => self.checked(r),
                 Msg::Lyrics(clip, r) => self.sung(clip, r),
+                Msg::Dalam(at, ..) | Msg::AdaSubtitle(at, _) if at != self.opened => {}
+                Msg::Dalam(_, m, r) => self.subtitle_video(m, r),
+                Msg::AdaSubtitle(_, n) => self.say(format!("Video ini membawa {n} subtitle. Taruh di timeline, lalu ambil di tab Subtitle.")),
                 Msg::Placed(at, ..) if at != self.opened => {}
                 Msg::Placed(_, over, r) => match r {
                     Ok(v) => self.place_media(v, over),
@@ -864,6 +882,14 @@ impl App {
             }
         }
         if self.player.playing() {
+            self.player.jaga();
+            let galat = self.player.galat().map(String::from);
+            if galat != self.galat_suara {
+                if let Some(g) = &galat {
+                    self.fail(format!("Suara tidak bisa diputar ({g}). Periksa perangkat suara dan tutup aplikasi lain yang memakainya; CanCut mencobanya lagi otomatis. Hasil ekspor tidak terpengaruh."));
+                }
+                self.galat_suara = galat;
+            }
             self.playhead = self.player.position().max(0);
             if self.playhead >= self.tayang.duration() {
                 self.playhead = self.tayang.duration();
@@ -923,6 +949,10 @@ impl App {
         }
         if hit(none, Key::Space) {
             self.toggle_play();
+        }
+        if self.layar_warna() {
+            self.keys_warna(ctx);
+            return self.keys_jalan(ctx);
         }
         // Yang memakai Shift diperiksa dulu: Ctrl+B juga cocok saat Shift ditekan.
         if hit(ctrl | shift, Key::B) {
@@ -991,6 +1021,12 @@ impl App {
                 self.selection.clear();
             }
         }
+        self.keys_jalan(ctx);
+    }
+    /// Pindah garis putar dengan papan ketik.
+    fn keys_jalan(&mut self, ctx: &egui::Context) {
+        let hit = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        let (none, shift) = (Modifiers::NONE, Modifiers::SHIFT);
         let f = self.p.frame_ticks();
         for (k, d) in [(Key::ArrowLeft, -1), (Key::ArrowRight, 1)] {
             if hit(shift, k) {
@@ -1098,6 +1134,7 @@ impl App {
     pub(crate) fn set_theme(&mut self, ctx: &egui::Context, t: &str) {
         self.settings.theme = t.into();
         theme::apply(ctx, t);
+        self.tema_berubah();
         self.save_settings();
     }
     /// Pilihan warna aksen: siap pakai atau bebas.
@@ -1307,7 +1344,7 @@ impl eframe::App for App {
             return;
         }
         #[cfg(target_os = "android")]
-        self.bars(self.settings.theme != "light");
+        self.bars(self.settings.theme != "light" || self.mode_warna());
         self.keys(&ctx);
         if self.full {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(c.stage)).show(ui, |ui| self.preview_panel(ui));
@@ -1316,6 +1353,11 @@ impl eframe::App for App {
         }
         if self.small {
             self.phone(ui);
+            self.overlays(&ctx);
+            return;
+        }
+        if self.layar_warna() {
+            self.warna(ui);
             self.overlays(&ctx);
             return;
         }

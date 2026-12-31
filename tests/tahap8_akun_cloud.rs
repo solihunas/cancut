@@ -345,3 +345,23 @@ fn sampah_nama_dan_salinan() {
     assert!(s.trash().is_empty() && s.restore(&id).is_err() && s.purge(&id).is_err());
     assert_eq!(s.load(&p.id).unwrap(), p);
 }
+
+/// Proyek di cloud berisi rangkaian node melingkar: dirapikan saat diunduh, bukan membuat CanCut tertutup.
+#[test]
+fn rangkaian_rusak_dari_cloud_dirapikan() {
+    let g = Google::start();
+    let (da, db) = (fresh("node-a"), fresh("node-b"));
+    let a = device(&g, &da);
+    let mut p = project(&da, "19a-7-0", 400_000);
+    let buruk: Grade = serde_json::from_str(r#"{"graph":{"nodes":[{"id":2},{"id":3}],"links":[[2,3],[3,2],[3,255]]}}"#).unwrap();
+    let c = p.tracks.iter_mut().flat_map(|t| &mut t.clips).next().unwrap();
+    c.grade = Some(buruk.clone());
+    let id = c.id;
+    a.upload(&p, false, GO, &|_| ()).unwrap();
+    let b = device(&g, &db);
+    let i = b.list().unwrap().0.remove(0);
+    let (q, _) = b.place(b.download(&i, GO, &|_| ()).unwrap(), false).unwrap();
+    let r = q.clip(id).unwrap().grade.clone().unwrap();
+    assert!(r != buruk && r == r.sanitized(), "{r:?}");
+    cancut::look::warnai(&r, [0.5; 3]);
+}

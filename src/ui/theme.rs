@@ -129,6 +129,61 @@ pub fn pal(ctx: &egui::Context) -> Palette {
         None => if gelap { DARK } else { LIGHT },
     }
 }
+/// Layar Warna selalu abu-abu gelap netral, juga saat aplikasi bertema terang, supaya mata tidak salah menilai warna.
+pub const NETRAL: Palette = Palette {
+    bg: c(0x18191D),
+    panel: c(0x29282E),
+    raised: c(0x222127),
+    hover: c(0x3A3940),
+    line: c(0x18181C),
+    text: c(0xD6D6DA),
+    dim: c(0x9C9BA4),
+    accent: c(0xF0764A),
+    on_accent: c(0x1B0D07),
+    stage: c(0x202025),
+    ..DARK
+};
+pub fn pasang_netral(ctx: &egui::Context) {
+    ctx.set_theme(ThemePreference::Dark);
+    ctx.data_mut(|d| d.insert_temp(kunci_palet(), [NETRAL, LIGHT]));
+    ctx.style_mut_of(Theme::Dark, |s| {
+        rupa(s, Theme::Dark, &NETRAL);
+        let v = &mut s.visuals;
+        v.hyperlink_color = NETRAL.accent;
+        v.selection.bg_fill = latar_pilihan(&NETRAL, Theme::Dark);
+        v.selection.stroke = Stroke::new(1.0, NETRAL.accent);
+        v.widgets.hovered.bg_stroke = Stroke::new(1.0, NETRAL.accent.gamma_multiply(0.6));
+        v.widgets.active.bg_stroke = Stroke::new(1.5, NETRAL.accent);
+    });
+}
+/// Kembali ke tema dan aksen pilihan pengguna.
+pub fn lepas_netral(ctx: &egui::Context, tema: &str, aksen: &str) {
+    ctx.style_mut_of(Theme::Dark, |s| rupa(s, Theme::Dark, &DARK));
+    pasang_aksen(ctx, aksen);
+    apply(ctx, tema);
+}
+fn rupa(s: &mut egui::Style, theme: Theme, p: &Palette) {
+    let v = &mut s.visuals;
+    v.panel_fill = p.panel;
+    v.window_fill = p.panel;
+    v.window_stroke = Stroke::new(1.0, p.line);
+    v.extreme_bg_color = p.bg;
+    v.faint_bg_color = p.raised;
+    v.override_text_color = Some(p.text);
+    v.window_corner_radius = CornerRadius::same(12);
+    let w = &mut v.widgets;
+    for (x, fill) in [(&mut w.noninteractive, p.panel), (&mut w.inactive, p.raised), (&mut w.hovered, p.hover), (&mut w.active, p.hover), (&mut w.open, p.hover)] {
+        x.bg_fill = fill;
+        x.weak_bg_fill = fill;
+        x.corner_radius = CornerRadius::same(6);
+        x.bg_stroke = Stroke::NONE;
+        x.fg_stroke = Stroke::new(1.0, p.text);
+        x.expansion = 0.0;
+    }
+    w.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
+    // Kotak centang dan rel slider: lebih kontras daripada tombol.
+    w.inactive.bg_fill = if theme == Theme::Dark { c(0x4A4E56) } else { c(0xBFC5CD) };
+}
 /// Pasang warna aksen di kedua tema.
 pub fn pasang_aksen(ctx: &egui::Context, aksen: &str) {
     let dua = [Theme::Dark, Theme::Light].map(|t| palet(t, aksen));
@@ -195,26 +250,7 @@ pub fn setup(ctx: &egui::Context) {
             s.spacing.interact_size.y = 26.0;
             s.spacing.slider_width = 130.0;
             s.spacing.combo_width = 90.0;
-            let v = &mut s.visuals;
-            v.panel_fill = p.panel;
-            v.window_fill = p.panel;
-            v.window_stroke = Stroke::new(1.0, p.line);
-            v.extreme_bg_color = p.bg;
-            v.faint_bg_color = p.raised;
-            v.override_text_color = Some(p.text);
-            v.window_corner_radius = CornerRadius::same(12);
-            let w = &mut v.widgets;
-            for (x, fill) in [(&mut w.noninteractive, p.panel), (&mut w.inactive, p.raised), (&mut w.hovered, p.hover), (&mut w.active, p.hover), (&mut w.open, p.hover)] {
-                x.bg_fill = fill;
-                x.weak_bg_fill = fill;
-                x.corner_radius = CornerRadius::same(6);
-                x.bg_stroke = Stroke::NONE;
-                x.fg_stroke = Stroke::new(1.0, p.text);
-                x.expansion = 0.0;
-            }
-            w.noninteractive.bg_stroke = Stroke::new(1.0, p.line);
-            // Kotak centang dan rel slider: lebih kontras daripada tombol.
-            w.inactive.bg_fill = if theme == Theme::Dark { c(0x4A4E56) } else { c(0xBFC5CD) };
+            rupa(s, theme, &p);
         });
     }
     pasang_aksen(ctx, "");

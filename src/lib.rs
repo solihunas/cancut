@@ -28,6 +28,7 @@ pub mod ubah;
 pub mod record;
 pub mod rupa;
 pub mod scene;
+pub mod simpul;
 pub mod secrets;
 pub mod sistem;
 pub mod skop;

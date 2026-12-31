@@ -41,6 +41,16 @@ impl Jalur {
     }
 }
 
+/// Jalur pembukaan berikutnya setelah `j` gagal. `paksa` = yang diminta pembukaan sebelumnya; None = cara biasa,
+/// yang untuk GPU Intel di Windows sudah DX12.
+fn berikut(j: Jalur, paksa: Option<Jalur>) -> Option<Jalur> {
+    match (j, paksa) {
+        (Jalur::Dx12, None) => Some(Jalur::Biasa),
+        (Jalur::Biasa, Some(Jalur::Biasa)) => None,
+        _ => j.lain(),
+    }
+}
+
 /// GPU PowerVR seri Rogue (mis. GE8320 dan GM9446) di HP MediaTek lama. Seri PowerVR yang lebih baru tidak termasuk.
 pub fn rogue(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
@@ -55,6 +65,14 @@ pub fn pilih(paksa: Option<Jalur>, vulkan: &[String]) -> Jalur {
         _ if vulkan.iter().any(|n| rogue(n)) => Jalur::Gl,
         _ => Jalur::Vulkan,
     }
+}
+
+/// Nomor pembuat GPU Intel di daftar kartu grafis Windows.
+pub const INTEL: u32 = 0x8086;
+/// Jalur Windows, dari pembuat semua GPU di komputer ini.
+pub fn pilih_windows(paksa: Option<Jalur>, pembuat: &[u32]) -> Jalur {
+    // Driver Vulkan Intel tertentu crash begitu dimuat (#1, #40), dan membuka Vulkan memuat driver semua GPU.
+    paksa.unwrap_or(if pembuat.contains(&INTEL) { Jalur::Dx12 } else { Jalur::Biasa })
 }
 
 /// Cara CanCut berhenti terakhir kali menurut Android (`ApplicationExitInfo`, Android 11 ke atas).
@@ -159,7 +177,7 @@ fn olah(ada: Option<Keadaan>, versi: &str, henti: Option<Henti>, fitur: Option<S
     let sama = k.versi == versi;
     let paksa = match k.mulai {
         _ if !sama => None,
-        Some(j) if tukar => j.lain(),
+        Some(j) if tukar => berikut(j, k.paksa),
         _ => k.paksa,
     };
     let catatan = (!k.diberitahu && (gagal || (k.mulai.is_some() && h.is_some()))).then(|| k.catatan(&h.map_or(String::new(), |h| format!(": {}", h.label())), "kali ini", paksa));
@@ -218,7 +236,7 @@ impl Sesi {
     }
     /// Berhenti karena galat yang tertangkap; pesannya langsung ditampilkan.
     pub fn berhenti(&mut self) {
-        catatan::gagal(&self.k.catatan("", "berikutnya", self.k.mulai.and_then(Jalur::lain)));
+        catatan::gagal(&self.k.catatan("", "berikutnya", self.k.mulai.and_then(|j| berikut(j, self.k.paksa))));
         (self.k.berhenti, self.k.diberitahu) = (true, true);
         tulis(&self.data, &self.k);
     }
@@ -281,7 +299,7 @@ pub fn berhenti() -> Option<String> {
         return None;
     };
     s.berhenti();
-    s.k.mulai.map(|j| pesan_jalur(j.lain()))
+    s.k.mulai.map(|j| pesan_jalur(berikut(j, s.k.paksa)))
 }
 pub fn selesai() {
     MENUNGGU.store(false, Relaxed);
@@ -313,7 +331,7 @@ pub fn pesan_crash(data: &Path) -> String {
     let ada = baca(data);
     let fitur = susun::intip(data);
     if let Some(k) = &ada {
-        catatan::gagal(&k.catatan("", "berikutnya", if fitur.is_some() { k.paksa } else { k.mulai.and_then(Jalur::lain) }));
+        catatan::gagal(&k.catatan("", "berikutnya", if fitur.is_some() { k.paksa } else { k.mulai.and_then(|j| berikut(j, k.paksa)) }));
     }
     match ada {
         Some(mut k) if fitur.is_some() => {
@@ -322,7 +340,7 @@ pub fn pesan_crash(data: &Path) -> String {
             tulis(data, &k);
         }
         Some(mut k) if k.mulai.is_some() => {
-            t += &pesan_jalur(k.mulai.and_then(Jalur::lain));
+            t += &pesan_jalur(k.mulai.and_then(|j| berikut(j, k.paksa)));
             k.diberitahu = true;
             tulis(data, &k);
         }
@@ -337,6 +355,7 @@ pub fn pesan_fitur(fitur: &str) -> String {
 /// Yang akan dilakukan CanCut pada pembukaan berikutnya.
 pub fn pesan_jalur(kini: Option<Jalur>) -> String {
     match kini {
+        Some(Jalur::Biasa) => "\n\nBuka CanCut lagi: kali ini cara menggambarnya dipilih otomatis.".into(),
         Some(j) => format!("\n\nBuka CanCut lagi: kali ini hanya memakai {}.", j.label()),
         None => "\n\nCara lain juga sudah dicoba, jadi CanCut kembali memakai cara biasa. Perbarui driver kartu grafis, lalu buka CanCut lagi.".into(),
     }
@@ -374,6 +393,45 @@ mod tests {
         assert_eq!(pilih(Some(Vulkan), &["PowerVR Rogue GE8320".into()]), Vulkan);
         assert_eq!(pilih(Some(Vulkan), &[]), Gl);
         assert_eq!(pilih(Some(Gl), &["Mali-G52 MC2".into()]), Gl);
+    }
+
+    #[test]
+    fn intel_di_windows_langsung_dx12() {
+        const NVIDIA: u32 = 0x10DE;
+        const AMD: u32 = 0x1002;
+        const MICROSOFT: u32 = 0x1414;
+        assert_eq!(pilih_windows(None, &[INTEL, MICROSOFT]), Dx12);
+        // Membuka Vulkan memuat driver semua GPU, jadi laptop dua GPU ikut terkena. Di DX12 GPU terkuat tetap yang dipilih.
+        assert_eq!(pilih_windows(None, &[NVIDIA, INTEL]), Dx12);
+        for v in [&[NVIDIA][..], &[AMD], &[AMD, NVIDIA, MICROSOFT], &[MICROSOFT], &[]] {
+            assert_eq!(pilih_windows(None, v), Biasa, "{v:x?}");
+        }
+        // Jalur cadangan setelah kegagalan tetap didahulukan.
+        assert_eq!((pilih_windows(Some(Biasa), &[INTEL]), pilih_windows(Some(Dx12), &[AMD])), (Biasa, Dx12));
+    }
+
+    /// DX12 yang dipilih sendiri untuk Intel juga harus punya jalan keluar, bukan mengulang DX12 terus.
+    #[test]
+    fn intel_gagal_di_dx12_pindah_jalur() {
+        let d = data("intel");
+        let buka = |d: &Path| {
+            let (mut s, l) = Sesi::buka(d, "1", None).unwrap();
+            let j = pilih_windows(s.paksa(), &[INTEL]);
+            s.mulai(j);
+            (j, l.map(|l| l.kini))
+        };
+        assert_eq!(buka(&d), (Dx12, None));
+        assert_eq!(buka(&d), (Biasa, Some(Some(Biasa))));
+        assert_eq!(buka(&d), (Dx12, Some(None)));
+        assert_eq!(buka(&d), (Biasa, Some(Some(Biasa))));
+        std::fs::remove_dir_all(&d).unwrap();
+        // Galat yang tertangkap dan crash di driver menyebut jalur berikutnya dengan benar.
+        let (mut s, _) = Sesi::buka(&d, "1", None).unwrap();
+        s.mulai(pilih_windows(s.paksa(), &[INTEL]));
+        drop(s);
+        let t = pesan_crash(&d);
+        assert!(t.contains("dipilih otomatis"), "{t}");
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

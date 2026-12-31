@@ -117,6 +117,325 @@ fn starts(h: &H) -> Vec<(f64, f64)> {
     v
 }
 
+/// Layar Warna di 1920x1080 dengan 17 klip: semua panelnya tampil dan pengaturnya mengubah node terpilih.
+#[test]
+fn layar_warna_lengkap() {
+    let d = fresh("layar-warna");
+    let mut h = start_sized(&d, vec2(1920.0, 1080.0), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+    let sumber = PathBuf::from("target/warna/contoh");
+    let mut v: Vec<PathBuf> = std::fs::read_dir(&sumber).map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default();
+    v.sort();
+    if v.is_empty() {
+        v = (0..17).map(|i| sync_clip(320 + i * 16, 180, 30, 2)).collect();
+    }
+    project_with(&mut h, &v);
+    let media: Vec<u64> = h.state().p.media.iter().map(|m| m.id).collect();
+    for m in &media {
+        h.state_mut().run(Command::AddClip { media: *m, track: None, start: None, src_in: None, src_out: None });
+    }
+    h.state_mut().seek(ticks(0.5));
+    h.state_mut().buka_warna(true);
+    until(&mut h, "scopes terisi", |h| h.state().scopes().1.is_some());
+    let id = h.state().selection[0];
+    for l in ["Node 01", "Roda Lift", "Roda Offset", "Kurva warna", "Grafik scopes", "Halaman Warna", "Cari pustaka", "Folder Semua media"] {
+        assert!(h.query_by_label(l).is_some(), "tidak ada: {l}");
+    }
+    assert!(h.query_all_by_label_contains("Klip 0").count() >= 9);
+    // Node kedua, lalu roda Gain mengubah node itu saja.
+    click(&mut h, "Tambah node serial");
+    let q = h.get_by_label("Roda Gain").rect().center();
+    drag(&mut h, q, q + vec2(-20.0, -30.0));
+    let g = h.state().p.clip(id).unwrap().grade.clone().unwrap();
+    assert_eq!(g.primaries, Default::default(), "node pertama ikut berubah");
+    let isi = cancut::simpul::isi(&g, 2).unwrap();
+    assert!(isi.primaries.gain[1] > 1.02, "{:?}", isi.primaries);
+    click(&mut h, "Tambah node paralel");
+    let q = h.get_by_label("Kurva warna").rect().center();
+    drag(&mut h, q, q + vec2(0.0, -40.0));
+    let g = h.state().p.clip(id).unwrap().grade.clone().unwrap();
+    assert!(cancut::simpul::semua(&g).len() == 3 && !cancut::simpul::isi(&g, 3).unwrap().curves[0].is_empty());
+    until(&mut h, "gambar siap", |h| h.query_by_label_contains("Menyiapkan").is_none());
+    until(&mut h, "kodek terbaca", |h| h.query_all_by_label_contains("H.26").count() == 17);
+    shot(&mut h, "layar-warna");
+    // Semuanya bisa diurungkan sampai bersih.
+    for _ in 0..4 {
+        key(&mut h, Modifiers::COMMAND, Key::Z);
+    }
+    assert!(h.state().p.clip(id).unwrap().grade.is_none());
+    click(&mut h, "Halaman Edit");
+    assert!(h.query_by_label("Roda Gain").is_none() && h.query_by_label("Tab Media").is_some());
+    shot(&mut h, "kembali-ke-edit");
+}
+
+/// Tombol "Mode lanjutan" di laptop: di atas pratinjau, selalu ada, dan tidak menumpuk isi bilahnya.
+#[test]
+fn tombol_mode_lanjutan_di_atas_pratinjau() {
+    let mut v: Vec<PathBuf> = std::fs::read_dir("target/warna/contoh").map(|d| d.map(|e| e.unwrap().path()).collect()).unwrap_or_default();
+    v.sort();
+    v.truncate(3);
+    if v.is_empty() {
+        v = vec![sync_clip(640, 360, 30, 6), sync_clip(320, 180, 30, 4)];
+    }
+    for (w, t) in [(1920.0, 1080.0), (1366.0, 768.0), (1040.0, 640.0)] {
+        let d = fresh(&format!("mode-lanjutan-{w}"));
+        let mut h = start_sized(&d, vec2(w, t), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+        assert!(h.query_by_label("Mode lanjutan").is_none(), "belum ada proyek yang terbuka");
+        let di_atas = |h: &H, apa: &str| {
+            let b = h.query_by_label("Mode lanjutan").unwrap_or_else(|| panic!("{w} {apa}: tombolnya tidak ada")).rect();
+            let isi = [("Pemutar", "judul"), ("Meter suara", "meter"), ("Menu pemutar", "menu"), (ic::SPEAKER_SLASH, "suara mati")].map(|(l, n)| (n, h.get_by_label(l).rect()));
+            for (n, r) in isi {
+                assert!(!b.intersects(r), "{w} {apa}: menimpa {n}: {b:?} {r:?}");
+                assert!((b.center().y - r.center().y).abs() < 6.0, "{w} {apa}: tidak sebaris dengan {n}");
+            }
+            assert!(b.left() > isi[0].1.right() && b.right() < isi[2].1.right() && b.width() >= 24.0, "{w} {apa}: {b:?}");
+        };
+        // Timeline kosong: tombolnya sudah ada dan layar Warna tetap bisa dibuka.
+        click(&mut h, "Buat proyek");
+        di_atas(&h, "kosong");
+        click(&mut h, "Mode lanjutan");
+        shot(&mut h, &format!("warna-kosong-{w}"));
+        assert!(h.query_by_label("Halaman Warna").is_some());
+        click(&mut h, "Halaman Edit");
+        assert!(h.query_by_label("Halaman Warna").is_none());
+        for f in &v {
+            let n = h.state().p.media.len();
+            h.state_mut().import(vec![f.clone()]);
+            until(&mut h, "impor", |h| h.state().p.media.len() == n + 1);
+        }
+        let (lib, p) = (h.state().lib.clone(), h.state().p.clone());
+        wait(&lib, &p);
+        for m in &p.media {
+            lib.wait_proxy(&lib.asset(m), &Default::default()).unwrap();
+            h.state_mut().run(Command::AddClip { media: m.id, track: None, start: None, src_in: None, src_out: None });
+        }
+        let id = h.state().p.clips().next().unwrap().id;
+        h.state_mut().selection = vec![];
+        h.state_mut().seek(ticks(0.5));
+        h.run_steps(5);
+        di_atas(&h, "tanpa pilihan");
+        // Panel Penyesuaian tidak lagi memuatnya: hanya ada satu, di atas pratinjau.
+        h.state_mut().selection = vec![id];
+        h.run_steps(3);
+        click(&mut h, "Penyesuaian");
+        di_atas(&h, "klip terpilih");
+        assert_eq!(h.query_all_by_label_contains("Mode lanjutan").count(), 1);
+        shot(&mut h, &format!("edit-{w}x{t}"));
+        click(&mut h, "Mode lanjutan");
+        assert!(h.query_by_label("Roda Gain").is_some() && h.query_by_label("Mode lanjutan").is_none());
+        click(&mut h, "Halaman Edit");
+        di_atas(&h, "kembali");
+    }
+}
+
+/// Tombol dan sambungan di layar Warna, diklik satu per satu.
+#[test]
+fn layar_warna_node_dan_salin() {
+    use cancut::simpul::{self, KELUAR, MASUK};
+    let d = fresh("warna-node");
+    let mut h = start_sized(&d, vec2(1600.0, 900.0), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+    project_with(&mut h, &[sync_clip(640, 360, 30, 6), sync_clip(320, 180, 30, 4)]);
+    let media: Vec<u64> = h.state().p.media.iter().map(|m| m.id).collect();
+    for m in media {
+        h.state_mut().run(Command::AddClip { media: m, track: None, start: None, src_in: None, src_out: None });
+    }
+    h.state_mut().seek(ticks(0.5));
+    // Dibuka dari tombol di atas pratinjau, seperti pengguna.
+    let (a, b) = { let v: Vec<u64> = h.state().p.clips().map(|c| c.id).collect(); (v[0], v[1]) };
+    h.state_mut().selection = vec![a];
+    h.run_steps(3);
+    click(&mut h, "Mode lanjutan");
+    assert!(h.query_by_label("Roda Gain").is_some());
+    let g = |h: &H, id: u64| h.state().p.clip(id).unwrap().grade.clone().unwrap_or_default();
+    let links = |h: &H| { let mut v = simpul::rangkaian(&g(h, a)).links; v.sort(); v };
+    // Urungkan mengembalikan persis satu langkah, dan ulangi memasangnya lagi.
+    let balik = |h: &mut H, sebelum: &Project, nama: &str| {
+        let sesudah = h.state().p.clone();
+        assert!(*sesudah.tracks != *sebelum.tracks, "{nama}: tidak mengubah apa pun");
+        key(h, Modifiers::COMMAND, Key::Z);
+        assert!(h.state().p.tracks == sebelum.tracks, "{nama}: urungkan tidak kembali");
+        key(h, Modifiers::COMMAND, Key::Y);
+        assert!(h.state().p.tracks == sesudah.tracks, "{nama}: ulangi tidak sama");
+    };
+    let mut lama_p = (*h.state().p).clone();
+    macro_rules! balik { ($n:expr) => { balik(&mut h, &lama_p, $n); lama_p = (*h.state().p).clone(); } }
+    key(&mut h, Modifiers::ALT, Key::S);
+    balik!("tambah");
+    assert_eq!(links(&h), [(MASUK, 1), (1, 2), (2, KELUAR)]);
+    // Cabut 1 -> 2, lalu sambungkan lagi.
+    let pusat = |h: &H, l: &str| h.get_by_label(l).rect().center();
+    let q = pusat(&h, "Masukan node 02");
+    drag(&mut h, q, q + vec2(-12.0, 90.0));
+    assert_eq!(links(&h), [(MASUK, 1), (2, KELUAR)]);
+    balik!("cabut");
+    let (x, y) = (pusat(&h, "Keluaran node 01"), pusat(&h, "Masukan node 02"));
+    drag(&mut h, x, y);
+    assert_eq!(links(&h), [(MASUK, 1), (1, 2), (2, KELUAR)]);
+    balik!("sambung");
+    // Lingkaran ditolak dan tidak merusak yang ada.
+    let (x, y) = (pusat(&h, "Keluaran node 02"), pusat(&h, "Masukan node 01"));
+    drag(&mut h, x, y);
+    assert_eq!(links(&h), [(MASUK, 1), (1, 2), (2, KELUAR)]);
+    // Geser letak.
+    let lama = simpul::rangkaian(&g(&h, a)).nodes[0].info.y;
+    let q = pusat(&h, "Node 02");
+    drag(&mut h, q, q + vec2(0.0, 40.0));
+    assert!(simpul::rangkaian(&g(&h, a)).nodes[0].info.y > lama + 0.2);
+    balik!("geser node");
+    // Roda, mati, nyala.
+    let q = pusat(&h, "Roda Lift");
+    drag(&mut h, q, q + vec2(30.0, 0.0));
+    balik!("roda");
+    click(&mut h, "Matikan node");
+    balik!("matikan");
+    assert!(simpul::rangkaian(&g(&h, a)).nodes[0].info.off && h.query_by_label("Node 02 mati").is_some());
+    click(&mut h, "Nyalakan node");
+    balik!("nyalakan");
+    // Beri nama lewat klik dua kali.
+    let q = pusat(&h, "Node 02");
+    // Satu kejadian = satu langkah simulasi (0,25 detik), jadi tiap klik dikirim utuh supaya terbaca sebagai klik ganda.
+    h.hover_at(q);
+    h.step();
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            h.input_mut().events.push(Event::PointerButton { pos: q, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        }
+        h.step();
+    }
+    h.run_steps(3);
+    assert!(h.query_by_label("Nama node").is_some(), "kolom nama tidak terbuka");
+    h.event(Event::Text("Langit".into()));
+    h.run_steps(2);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(simpul::rangkaian(&g(&h, a)).nodes[0].info.name, "Langit");
+    balik!("nama");
+    click(&mut h, "Node 02");
+    let q = pusat(&h, "Angka Kekuatan kurva merah");
+    drag(&mut h, q, q - vec2(30.0, 0.0));
+    balik!("kekuatan kurva");
+    let q = pusat(&h, "Soft Clip Low: Batas bagian paling gelap");
+    drag(&mut h, q, q + vec2(20.0, 0.0));
+    balik!("soft clip");
+    // Zoom hanya mengubah tampilan.
+    let lebar = |h: &H| h.get_by_label("Pratinjau").rect().width();
+    let pas = lebar(&h);
+    click_part(&mut h, "% ");
+    click(&mut h, "200%");
+    assert!(lebar(&h) > pas * 1.5, "{} {pas}", lebar(&h));
+    let x = h.get_by_label("Pratinjau").rect().left();
+    let q = pusat(&h, "Garis waktu") - vec2(0.0, 120.0);
+    drag(&mut h, q, q + vec2(60.0, 0.0));
+    assert!(h.get_by_label("Pratinjau").rect().left() > x + 20.0);
+    click_part(&mut h, "% ");
+    click(&mut h, "Pas di layar");
+    assert_eq!(lebar(&h), pas);
+    assert!(h.state().p.tracks == lama_p.tracks);
+    // Sebelum dan sesudah hanya mengubah tampilan.
+    let p = h.state().p.clone();
+    click(&mut h, "Sebelum dan sesudah");
+    assert!(h.query_by_label("Sebelum dan sesudah").is_some() && *h.state().p == *p);
+    click(&mut h, "Sebelum dan sesudah");
+    // Salin ke klip kedua.
+    click(&mut h, "Salin warna");
+    click_part(&mut h, "Klip 02");
+    assert_eq!(h.state().selection, [b]);
+    click(&mut h, "Tempel warna");
+    assert_eq!(g(&h, a), g(&h, b));
+    balik!("tempel");
+    // Delete menghapus node, bukan klipnya.
+    click(&mut h, "Node 02");
+    key(&mut h, Modifiers::NONE, Key::Delete);
+    assert!(h.state().p.clip(b).is_some() && simpul::semua(&g(&h, b)).len() == 1 && simpul::semua(&g(&h, a)).len() == 2);
+    balik!("hapus");
+    let _ = lama_p;
+    // Putar mundur dan putar berulang.
+    h.state_mut().seek(ticks(9.5));
+    h.run_steps(2);
+    click(&mut h, "Putar mundur");
+    h.run_steps(2);
+    assert!(h.state().playhead < ticks(9.5));
+    click(&mut h, "Berhenti");
+    let t = h.state().playhead;
+    h.run_steps(4);
+    assert!(h.state().playhead == t && t == h.state().p.clip(b).unwrap().start, "{}", secs(t));
+    // Pilihan layar diingat; panel Edit memberi tahu bahwa klipnya memakai node.
+    click_part(&mut h, "Klip 01");
+    click(&mut h, "Halaman Edit");
+    click(&mut h, "Penyesuaian");
+    assert!(h.query_by_label_contains("memakai node").is_some());
+    shot(&mut h, "warna-mode-biasa");
+}
+
+/// Mode lanjutan di HP: panel Penyesuaian berisi tab, dan roda mengatur node terpilih.
+#[test]
+fn layar_warna_di_hp() {
+    let d = fresh("warna-hp");
+    let mut h = start_sized(&d, vec2(412.0, 915.0), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+    h.state_mut().new_project();
+    h.state_mut().import(vec![sync_clip(640, 360, 30, 6)]);
+    until(&mut h, "impor", |h| h.state().p.media.len() == 1);
+    let m = h.state().p.media[0].id;
+    if h.state().p.clips().next().is_none() {
+        h.state_mut().run(Command::AddClip { media: m, track: None, start: None, src_in: None, src_out: None });
+    }
+    let id = h.state().p.clips().next().unwrap().id;
+    let (lib, p) = (h.state().lib.clone(), h.state().p.clone());
+    lib.wait_proxy(&lib.asset(&p.media[0]), &Default::default()).unwrap();
+    h.state_mut().selection = vec![id];
+    h.state_mut().side = cancut::ui::Side::Color;
+    h.state_mut().sheet = Some(cancut::ui::Sheet::Clip);
+    h.run_steps(4);
+    shot(&mut h, "hp-warna-biasa");
+    click_part(&mut h, "Mode lanjutan");
+    shot(&mut h, "hp-warna-roda");
+    let g = |h: &H| h.state().p.clip(id).unwrap().grade.clone().unwrap_or_default();
+    let q = h.get_by_label("Roda Lift").rect();
+    assert!(q.width() > 150.0, "{q:?}");
+    drag(&mut h, q.center(), q.center() + vec2(40.0, 0.0));
+    assert!(g(&h).primaries.lift[3] > 0.02, "{:?}", g(&h).primaries);
+    click(&mut h, "Warna Node");
+    click(&mut h, "Tambah node paralel");
+    shot(&mut h, "hp-warna-node");
+    assert_eq!(cancut::simpul::semua(&g(&h)).len(), 2);
+    let lama = g(&h).curves.clone();
+    click(&mut h, "Warna Kurva");
+    let q = h.get_by_label("Kurva warna").rect().center();
+    drag(&mut h, q, q - vec2(0.0, 40.0));
+    assert!(g(&h).curves == lama && !cancut::simpul::isi(&g(&h), 2).unwrap().curves[0].is_empty());
+    shot(&mut h, "hp-warna-kurva");
+    click(&mut h, "Warna Scopes");
+    until(&mut h, "scopes terisi", |h| h.state().scopes().1.is_some());
+    shot(&mut h, "hp-warna-scopes");
+    click_part(&mut h, "Mode biasa");
+    assert!(h.query_by_label("Warna Node").is_none() && h.query_by_label_contains("memakai node").is_some());
+}
+
+/// Layar Warna di laptop kecil: tidak ada pengatur yang tumpang tindih atau keluar layar.
+#[test]
+fn layar_warna_jendela_kecil() {
+    for (w, t) in [(1366.0, 768.0), (1040.0, 640.0)] {
+        let d = fresh(&format!("warna-kecil-{w}"));
+        let mut h = start_sized(&d, vec2(w, t), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+        project_with(&mut h, &[sync_clip(640, 360, 30, 6), sync_clip(320, 180, 30, 4)]);
+        for m in h.state().p.media.iter().map(|m| m.id).collect::<Vec<_>>() {
+            h.state_mut().run(Command::AddClip { media: m, track: None, start: None, src_in: None, src_out: None });
+        }
+        h.state_mut().seek(ticks(0.5));
+        h.state_mut().buka_warna(true);
+        until(&mut h, "scopes terisi", |h| h.state().scopes().1.is_some());
+        click(&mut h, "Tambah node serial");
+        shot(&mut h, &format!("warna-{w}"));
+        let nama = ["Roda Lift", "Roda Gamma", "Roda Gain", "Roda Offset", "Terang Lift", "Kurva warna", "Grafik scopes", "Pratinjau", "Node 01", "Node 02", "Kontras", "Pivot", "Saturasi", "Rona", "Camp. terang", "Gain Y", "Gain B", "Offset R", "Soft Clip High Soft: Kelembutan di batas terang"];
+        let v: Vec<_> = nama.iter().filter_map(|n| h.query_by_label(n).map(|x| (*n, x.rect()))).collect();
+        assert!(v.len() >= nama.len() - 8, "{w}: {:?}", v.iter().map(|x| x.0).collect::<Vec<_>>());
+        for (i, (n, a)) in v.iter().enumerate() {
+            assert!(a.left() >= -0.5 && a.top() >= 0.0 && a.right() <= w + 0.5 && a.bottom() <= t && a.width() >= 14.0 && a.height() >= 9.0, "{w} {n}: {a:?}");
+            for (m, b) in &v[i + 1..] {
+                assert!(!a.shrink(1.0).intersects(b.shrink(1.0)), "{w}: {n} menimpa {m}: {a:?} {b:?}");
+            }
+        }
+    }
+}
+
 /// Media masuk menurut urutan pilihan pengguna, bukan menurut file yang lebih dulu selesai dibaca.
 #[test]
 fn impor_mempertahankan_urutan_pilihan() {
@@ -233,7 +552,7 @@ fn semua_panel_dan_pengaturan() {
     click(&mut h, &format!("Tambahkan {n}"));
     let sel = |h: &H| h.state().p.clip(h.state().selection[0]).unwrap().clone();
     // Gambar: keyframe lewat tombol belah ketupat.
-    h.state_mut().seek(ticks(7.0));
+    h.state_mut().seek(ticks(9.5));
     h.step();
     click(&mut h, "Keyframe Skala");
     assert_eq!(sel(&h).keys[&Prop::Scale].len(), 1);
@@ -2198,4 +2517,181 @@ fn outro_dinyalakan_pengguna() {
     hp.run_steps(30);
     std::thread::sleep(Duration::from_millis(300));
     shot(&mut hp, "hp-outro-pemutar");
+}
+
+/// MKV yang membawa subtitle: pengguna diberi tahu, lalu memilih satu dan isinya menjadi teks di timeline.
+#[test]
+fn subtitle_di_dalam_mkv_diambil_lewat_layar() {
+    let d = fresh("subtitle-mkv");
+    let (a, b) = (d.join("a.srt"), d.join("b.srt"));
+    std::fs::write(&a, "1\n00:00:00,500 --> 00:00:01,500\nHalo semua\n\n2\n00:00:02,000 --> 00:00:03,000\nSampai jumpa\n").unwrap();
+    std::fs::write(&b, "1\n00:00:00,500 --> 00:00:01,500\nHello all\n").unwrap();
+    let f = d.join("film.mkv");
+    ff(&["-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=4", "-i", a.to_str().unwrap(), "-i", b.to_str().unwrap(), "-map", "0", "-map", "1", "-map", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:s", "srt", "-metadata:s:s:0", "language=ind", "-metadata:s:s:1", "language=eng"], &f);
+    let mut h = start(&d);
+    project_with(&mut h, &[f]);
+    until(&mut h, "kabar subtitle", |h| h.query_by_label_contains("membawa 2 subtitle").is_some());
+    let m = h.state().p.media[0].id;
+    h.state_mut().run(Command::AddClip { media: m, track: None, start: Some(0.0), src_in: None, src_out: None });
+    click(&mut h, "Tab Subtitle");
+    reach(&mut h, "Ambil subtitle dari dalam video");
+    until(&mut h, "pilihan subtitle", |h| h.query_by_label("2. Inggris").is_some());
+    shot(&mut h, "90-subtitle-mkv");
+    click(&mut h, "1. Indonesia");
+    until(&mut h, "teks di timeline", |h| h.state().p.clips().filter(|c| c.text().is_some()).count() == 2);
+    let p = h.state().p.clone();
+    let v: Vec<(f64, String)> = p.clips().filter_map(|c| Some((secs(c.start), c.text()?.text.clone()))).collect();
+    assert_eq!(v, [(0.5, "Halo semua".into()), (2.0, "Sampai jumpa".into())]);
+    shot(&mut h, "91-subtitle-mkv-jadi");
+}
+
+/// Gambar kecil node dan deretan klip memuat pengaturan dasar dan LUT, dan pratinjau di layar sama dengan mesin ekspor.
+#[test]
+fn layar_warna_gambar_kecil_dan_simpan() {
+    let d = fresh("warna-kecil-lut");
+    let ukuran = vec2(1600.0, 900.0);
+    let buka = |d: &std::path::Path| start_sized(d, ukuran, Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+    let mut h = buka(&d);
+    let polos = dir("media").join("polos-jingga.png");
+    image::RgbImage::from_pixel(640, 360, image::Rgb([192, 96, 48])).save(&polos).unwrap();
+    project_with(&mut h, &[polos]);
+    let m = h.state().p.media[0].id;
+    h.state_mut().run(Command::AddClip { media: m, track: None, start: None, src_in: None, src_out: None });
+    let c = h.state().p.clips().next().unwrap().id;
+    h.state_mut().seek(ticks(0.5));
+    h.state_mut().buka_warna(true);
+    h.run_steps(3);
+    click(&mut h, "Tambah node serial");
+    let tengah = |h: &mut H, l: &str, turun: f32| {
+        let r = h.get_by_label_contains(l).rect();
+        let i = h.render().unwrap();
+        let q = i.get_pixel(r.center().x as u32 + 9, (r.top() + r.height() * turun) as u32).0;
+        [q[0] as i32, q[1] as i32, q[2] as i32]
+    };
+    // Tukar merah dan biru, supaya LUT mudah dikenali.
+    let lut = dir("media").join("tukar.cube");
+    std::fs::write(&lut, "LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n").unwrap();
+    let periksa = |h: &mut H, apa: &str| {
+        shot(h, "warna-gambar-kecil");
+        h.run_steps(20);
+        let p = h.state().p.clone();
+        let q = px(&cancut::export::Renderer::new(&p, &h.state().lib.clone(), 640, 360).unwrap().still(ticks(0.5)).unwrap(), 640, 340, 180);
+        for (l, turun) in [("Pratinjau", 0.5), ("Klip 01", 0.5), ("Node 01", 0.35), ("Node 02", 0.35)] {
+            let a = tengah(h, l, turun);
+            println!("{apa} {l}: {a:?} mesin {q:?}");
+            assert!(near(a, q, 4), "{apa} {l}: layar {a:?}, mesin ekspor {q:?}");
+        }
+        q
+    };
+    let awal = periksa(&mut h, "awal");
+    let set = |v: serde_json::Value| Command::SetClip { clip: c, set: serde_json::from_value(v).unwrap() };
+    h.state_mut().run(set(serde_json::json!({"color": {"brightness": 0.3}})));
+    let terang = periksa(&mut h, "dasar");
+    assert!(!near(awal, terang, 10), "{awal:?} {terang:?}");
+    h.state_mut().run(set(serde_json::json!({"lut": {"path": lut, "amount": 1.0}})));
+    let tukar = periksa(&mut h, "lut");
+    assert!(tukar[2] > tukar[0] + 40, "{tukar:?}");
+
+    // Simpan, tutup, buka lagi: rangkaian dan gambarnya sama.
+    let r = h.get_by_label("Roda Gain").rect().center();
+    drag(&mut h, r, r + vec2(-20.0, 10.0));
+    let lama = h.state().p.clone();
+    let f = cancut::store::project_path(&d.join("data"), &lama.id);
+    until(&mut h, "tersimpan", |_| cancut::store::load_file(&f).is_ok_and(|p| p == *lama));
+    let sebelum = tengah(&mut h, "Pratinjau", 0.5);
+    drop(h);
+    let mut h = buka(&d);
+    click(&mut h, "Pulihkan");
+    assert_eq!(*h.state().p, *lama);
+    // Pilihan layar Warna ikut diingat.
+    h.state_mut().seek(ticks(0.5));
+    until(&mut h, "layar Warna terbuka lagi", |h| h.query_by_label("Node 02").is_some());
+    h.run_steps(20);
+    let q = tengah(&mut h, "Pratinjau", 0.5);
+    assert!(near(sebelum, q, 2), "{sebelum:?} {q:?}");
+
+    // Kembali ke layar Edit dengan scopes mati: tidak ada gambar yang disalin dari GPU.
+    click(&mut h, "Halaman Edit");
+    h.run_steps(5);
+    let n = h.state().scopes().0;
+    for t in 1..8 {
+        h.state_mut().seek(ticks(t as f64 * 0.2));
+        h.run_steps(3);
+    }
+    assert_eq!(h.state().scopes().0, n);
+}
+
+/// Tombol ulang memutar klip terpilih dari awal lagi saat sampai di ujungnya.
+#[test]
+fn layar_warna_mengulang_klip() {
+    let d = fresh("warna-ulang");
+    let mut h = start_sized(&d, vec2(1600.0, 900.0), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+    project_with(&mut h, &[sync_clip(320, 180, 30, 4)]);
+    let m = h.state().p.media[0].id;
+    for i in 0..2 {
+        h.state_mut().run(Command::AddClip { media: m, track: None, start: Some(i as f64), src_in: Some(0.0), src_out: Some(1.0) });
+    }
+    h.state_mut().buka_warna(true);
+    h.run_steps(3);
+    click_part(&mut h, "Klip 01");
+    click(&mut h, "Ulangi klip");
+    h.state_mut().seek(ticks(0.7));
+    h.state_mut().toggle_play();
+    let (mut balik, mut lalu, mulai) = (0, ticks(0.7), Instant::now());
+    while mulai.elapsed() < Duration::from_secs(20) && balik < 2 {
+        h.step();
+        let kini = h.state().playhead;
+        assert!(kini < ticks(1.4), "melewati klip: {}", secs(kini));
+        balik += (kini + ticks(0.3) < lalu) as u32;
+        lalu = kini;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(balik, 2, "klip tidak diulang");
+    click(&mut h, "Berhenti");
+}
+
+/// Pengukur, dijalankan dengan sengaja: waktu tiap gambar layar saat roda digeser.
+#[test]
+#[ignore]
+fn ukur_menggeser_roda() {
+    let d = fresh("warna-ukur");
+    let mut h = start_sized(&d, vec2(1920.0, 1080.0), Account::with(Server::at("http://127.0.0.1:9"), "", |_| Ok(())));
+    project_with(&mut h, &[sync_clip(1920, 1080, 30, 6)]);
+    let m = h.state().p.media[0].id;
+    for i in 0..17 {
+        h.state_mut().run(Command::AddClip { media: m, track: None, start: Some(i as f64), src_in: Some(0.0), src_out: Some(1.0) });
+    }
+    h.state_mut().seek(ticks(0.5));
+    h.state_mut().buka_warna(true);
+    until(&mut h, "scopes terisi", |h| h.state().scopes().1.is_some());
+    for i in 0..2 {
+        click(&mut h, ["Tambah node serial", "Tambah node paralel"][i]);
+    }
+    h.run_steps(60);
+    let catat = |apa: &str, h: &mut H, gerak: bool| {
+        let q = h.get_by_label("Roda Gamma").rect().center();
+        let mut v: Vec<f64> = vec![];
+        if gerak {
+            h.event(Event::PointerMoved(q));
+            h.event(Event::PointerButton { pos: q, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE });
+            h.step();
+        }
+        for i in 0..200 {
+            if gerak {
+                h.event(Event::PointerMoved(q + 30.0 * eframe::egui::Vec2::angled(i as f32 * 0.13)));
+            }
+            let t = Instant::now();
+            h.step();
+            v.push(t.elapsed().as_secs_f64() * 1000.0);
+        }
+        if gerak {
+            h.event(Event::PointerButton { pos: q, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE });
+            h.step();
+        }
+        v.sort_by(f64::total_cmp);
+        println!("{apa}: tengah {:.1} ms, 95% {:.1} ms, terlama {:.1} ms", v[100], v[190], v[199]);
+    };
+    catat("diam", &mut h, false);
+    catat("roda digeser", &mut h, true);
+    catat("roda digeser lagi", &mut h, true);
 }

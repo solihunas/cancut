@@ -53,9 +53,18 @@ fn jalur() -> Option<wgpu::Backends> {
         return Some(if j == Jalur::Gl { wgpu::Backends::GL } else { wgpu::Backends::VULKAN });
     }
     // WGPU_BACKEND dari pengguna selalu didahulukan.
-    let dx12 = grafis::paksa() == Some(Jalur::Dx12) && std::env::var_os("WGPU_BACKEND").is_none();
-    grafis::mulai(if dx12 { Jalur::Dx12 } else { Jalur::Biasa });
-    dx12.then_some(wgpu::Backends::DX12)
+    if std::env::var_os("WGPU_BACKEND").is_some() {
+        grafis::mulai(Jalur::Biasa);
+        return None;
+    }
+    let ada = crate::sistem::kartu_grafis();
+    let j = grafis::pilih_windows(grafis::paksa(), &ada.iter().map(|g| g.0).collect::<Vec<_>>());
+    grafis::mulai(j);
+    if !ada.is_empty() {
+        // Bila drivernya crash saat dimuat, log tetap menyebut GPU-nya.
+        grafis::gpu(&format!("{} (daftar Windows)", ada.iter().map(|g| g.1.as_str()).collect::<Vec<_>>().join(", ")));
+    }
+    (j == Jalur::Dx12).then_some(wgpu::Backends::DX12)
 }
 /// Sesuaikan jendela aplikasi dengan GPU perangkatnya.
 pub fn fit_window(o: &mut eframe::NativeOptions) {
