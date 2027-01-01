@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#111315">
+  <meta name="description" content="CanCut Web IPI — editor video awal untuk potong klip, tambah teks, filter, dan ekspor langsung di browser.">
+  <title>CanCut Web · IPI</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23c5f66a'/%3E%3Cpath d='M17 20h30L17 44h30M17 32h30' stroke='%23111315' stroke-width='5' fill='none'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<svg class="svg-library" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
+  <symbol id="i-logo" viewBox="0 0 24 24"><path d="M4 6h16L4 18h16M4 12h16"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M5 5v14m13-14L7 12l11 7Z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
+  <symbol id="i-film" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M7 3v18M17 3v18M3 8h4m-4 8h4m10-8h4m-4 8h4"/></symbol>
+  <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="m8 8 13 13M8 16 21 3M14 10l-4 4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="m6 14 6-6 6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 10 6 6 6-6"/></symbol>
+  <symbol id="i-text" viewBox="0 0 24 24"><path d="M5 7V4h14v3M12 4v16m-4 0h8"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="m4 9 4 0 5-5v16l-5-5H4Zm13-1c3 2 3 6 0 8m3-11c5 4 5 10 0 14"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-11v1"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+</defs></svg>
+<header class="topbar">
+  <a class="brand" href="./" aria-label="CanCut Web beranda"><span class="brand-icon"><svg><use href="#i-logo"/></svg></span><strong>cancut<span>web</span></strong></a>
+  <span class="header-divider"></span>
+  <div class="project-name"><input id="projectName" aria-label="Nama proyek" value="Video pertamaku" maxlength="70"><span class="version">Versi web awal</span></div>
+  <button id="aboutBtn" class="icon-btn about-btn" title="Tentang versi web" aria-label="Tentang versi web"><svg><use href="#i-info"/></svg></button>
+  <button id="exportBtn" class="primary" disabled><svg><use href="#i-download"/></svg><span>Ekspor video</span></button>
+</header>
+<main class="editor">
+  <div class="workspace">
+    <aside class="media-panel panel">
+      <div class="section-heading"><h2>Media proyek</h2><span id="mediaCount" class="counter">0</span></div>
+      <label class="import-button" for="fileInput"><svg><use href="#i-plus"/></svg>Impor video</label>
+      <input id="fileInput" type="file" accept="video/*" multiple hidden>
+      <p class="muted library-note">Video tetap di perangkatmu.</p>
+      <div id="mediaList" class="media-list"></div>
+      <div id="libraryEmpty" class="library-empty"><svg><use href="#i-film"/></svg><p>Tempat semua ceritamu.</p><span>Tambahkan satu atau beberapa video untuk mulai mengedit.</span></div>
+      <button id="demoBtn" class="demo-button"><span class="demo-thumb"><svg><use href="#i-play"/></svg></span><span><strong>Coba video contoh</strong><small>Langsung jelajahi editornya</small></span><svg class="demo-plus"><use href="#i-plus"/></svg></button>
+      <div class="media-footer"><svg><use href="#i-check"/></svg>Tanpa akun · Tanpa watermark</div>
+    </aside>
+    <section class="preview-panel">
+      <div class="preview-heading"><span>Pratinjau</span><span id="canvasSize" class="muted">720 × 1280</span></div>
+      <div id="dropZone" class="preview-stage">
+        <canvas id="preview" width="720" height="1280" aria-label="Pratinjau video"></canvas>
+        <div id="emptyState" class="empty-state"><div class="empty-art"><svg><use href="#i-film"/></svg><span class="art-plus">+</span></div><span class="eyebrow">RUANG UNTUK IDEMU</span><h1>Dari ide,<br>jadi video.</h1><p>Mulai dengan video pilihanmu.<br>Potong, beri teks, lalu bagikan.</p><button id="emptyImport" class="primary"><svg><use href="#i-upload"/></svg>Pilih video</button><span class="drag-hint">atau tarik video ke sini</span></div>
+        <span id="ratioBadge" class="ratio-badge" hidden>9:16</span>
+        <div id="dragOverlay" class="drag-overlay" hidden><svg><use href="#i-upload"/></svg>Lepaskan untuk menambahkan video</div>
+      </div>
+      <div class="playback"><span id="timeDisplay" class="timecode">00:00.00 <span>/ 00:00.00</span></span><div class="playback-buttons"><button id="restartBtn" class="icon-btn" aria-label="Kembali ke awal" disabled><svg><use href="#i-back"/></svg></button><button id="playBtn" class="play-button" aria-label="Putar video" disabled><svg><use href="#i-play"/></svg></button></div><span class="preview-label">Pratinjau lokal</span></div>
+      <input id="scrubber" class="scrubber" type="range" min="0" max="1" step="0.01" value="0" aria-label="Posisi pemutaran" disabled>
+    </section>
+    <aside class="inspector panel">
+      <div class="inspector-tabs" role="tablist" aria-label="Pengaturan video"><button role="tab" id="tab-clip" class="active" aria-selected="true" aria-controls="pane-clip" data-tab="clip">Klip</button><button role="tab" id="tab-text" aria-selected="false" aria-controls="pane-text" data-tab="text">Teks</button><button role="tab" id="tab-look" aria-selected="false" aria-controls="pane-look" data-tab="look">Tampilan</button></div>
+      <div id="pane-clip" class="inspector-pane" role="tabpanel" aria-labelledby="tab-clip">
+        <div class="property-heading"><svg><use href="#i-scissors"/></svg><h2>Potong & atur</h2></div><p id="selectedName" class="selected-name">Pilih klip untuk mengedit</p>
+        <fieldset id="clipSettings" disabled>
+          <div class="field-pair"><label>Mulai <span>detik</span><input id="trimStart" type="number" min="0" step="0.1" value="0"></label><label>Selesai <span>detik</span><input id="trimEnd" type="number" min="0.1" step="0.1" value="0"></label></div>
+          <label class="field">Kecepatan<select id="speed"><option value="0.5">0,5× — Lambat</option><option value="0.75">0,75×</option><option value="1" selected>1× — Normal</option><option value="1.5">1,5×</option><option value="2">2× — Cepat</option></select></label>
+          <label class="field">Suara asli <output id="volumeValue">100%</output><input id="volume" type="range" min="0" max="1" step="0.01" value="1"></label>
+          <div class="divider"></div><p class="field-title">Urutan klip</p><div class="clip-actions"><button id="moveLeft" class="secondary"><svg><use href="#i-up"/></svg>Sebelumnya</button><button id="moveRight" class="secondary"><svg><use href="#i-down"/></svg>Sesudahnya</button></div><button id="removeClip" class="danger-button"><svg><use href="#i-trash"/></svg>Hapus klip</button>
+        </fieldset>
+        <div class="property-tip">Pilih klip di media atau timeline. Waktu mulai dan selesai menentukan bagian video yang digunakan.</div>
+      </div>
+      <div id="pane-text" class="inspector-pane" role="tabpanel" aria-labelledby="tab-text" hidden>
+        <div class="property-heading"><svg><use href="#i-text"/></svg><h2>Teks video</h2></div><p class="muted">Satu teks tampil sepanjang video.</p>
+        <label class="field">Isi teks<textarea id="overlayText" rows="3" maxlength="220" placeholder="Tulis ceritamu di sini…"></textarea></label>
+        <label class="field">Posisi<select id="textPosition"><option value="bottom">Bawah</option><option value="center">Tengah</option><option value="top">Atas</option></select></label>
+        <label class="field">Ukuran <output id="textSizeValue">5%</output><input id="textSize" type="range" min="3" max="10" step="0.5" value="5"></label>
+        <label class="field color-field">Warna teks<input id="textColor" type="color" value="#ffffff"></label>
+        <label class="check-field"><input id="textBackground" type="checkbox" checked>Latar teks agar mudah dibaca</label>
+      </div>
+      <div id="pane-look" class="inspector-pane" role="tabpanel" aria-labelledby="tab-look" hidden>
+        <div class="property-heading"><svg><use href="#i-film"/></svg><h2>Tampilan video</h2></div>
+        <label class="field">Rasio layar<select id="aspect"><option value="9:16">9:16 — TikTok / Reels</option><option value="16:9">16:9 — YouTube</option><option value="1:1">1:1 — Persegi</option><option value="4:5">4:5 — Feed</option><option value="original">Asli — Klip pertama</option></select></label>
+        <label class="field">Penempatan video<select id="fit"><option value="contain">Utuh — Seluruh video terlihat</option><option value="cover">Penuhi layar — Potong tepi</option></select></label>
+        <label class="field">Resolusi<select id="resolution"><option value="720">720p — Lebih ringan</option><option value="1080">1080p — Full HD</option></select></label>
+        <label class="field">Filter<select id="filter"><option value="none">Asli</option><option value="vivid">Tajam & hidup</option><option value="warm">Hangat</option><option value="mono">Hitam putih</option><option value="soft">Lembut</option></select></label>
+        <label class="field color-field">Warna latar<input id="backgroundColor" type="color" value="#111315"></label>
+        <div class="property-tip">Ekspor merekam hasil edit sesuai durasi pemutaran. MP4 tersedia jika browser mendukung; selain itu memakai WebM.</div>
+      </div>
+    </aside>
+  </div>
+  <section class="timeline-panel">
+    <div class="timeline-toolbar"><div class="timeline-title"><svg><use href="#i-film"/></svg><h2>Timeline</h2><span id="timelineDuration" class="muted">0,0 detik</span></div><span class="timeline-hint">Klik klip untuk mengedit</span><button id="addMoreBtn" class="secondary small"><svg><use href="#i-plus"/></svg>Tambah video</button></div>
+    <div id="timelineScroll" class="timeline-scroll"><div id="timeline" class="timeline"><div id="ruler" class="ruler"></div><div class="track"><span class="track-label"><svg><use href="#i-film"/></svg>Video</span><div id="clipTrack" class="clip-track"><span class="timeline-empty">Klip yang kamu tambahkan akan muncul di sini.</span></div></div><div class="track text-track"><span class="track-label"><svg><use href="#i-text"/></svg>Teks</span><div id="textTrack" class="text-track-content"><span>Belum ada teks</span></div></div><div id="playhead" class="playhead" hidden><span></span></div></div></div>
+  </section>
+  <footer class="statusbar"><span id="statusText" role="status">Siap untuk cerita pertamamu.</span><span>CanCut Web <b>×</b> IPI <span class="desktop-only">· Pemrosesan di browser</span></span></footer>
+</main>
+<dialog id="exportDialog"><form method="dialog" class="dialog-close-form"><button class="icon-btn" aria-label="Tutup"><svg><use href="#i-close"/></svg></button></form><div class="dialog-symbol"><svg><use href="#i-download"/></svg></div><h2 id="exportTitle">Siapkan videomu</h2><p id="exportDescription">Hasil edit akan disimpan tanpa watermark.</p><div class="export-details"><div><span>Resolusi</span><strong id="exportResolution">720 × 1280</strong></div><div><span>Durasi hasil</span><strong id="exportDuration">00:00</strong></div><div><span>Format browser</span><strong id="exportFormat">WebM</strong></div></div><p class="export-note">Biarkan tab ini terbuka dan layar tetap aktif sampai selesai. Proses mengikuti durasi video; perangkat yang sibuk bisa memengaruhi kelancaran.</p><progress id="exportProgress" max="100" value="0" hidden></progress><p id="exportProgressText" class="muted" hidden></p><button id="startExport" class="primary wide">Mulai ekspor</button><button id="cancelExport" class="secondary wide" hidden>Batalkan ekspor</button><a id="downloadLink" class="primary wide" hidden>Simpan video</a></dialog>
+<dialog id="aboutDialog"><form method="dialog" class="dialog-close-form"><button class="icon-btn" aria-label="Tutup"><svg><use href="#i-close"/></svg></button></form><span class="eyebrow">CANCUT WEB × IPI</span><h2>Editor yang bisa dibuka lewat link.</h2><p>Ini versi web awal yang dikembangkan di fork IPI. Mesin browser ini dibuat khusus untuk web; aplikasi Rust CanCut asli tetap tersedia terpisah.</p><p>Sudah tersedia: impor dan gabung klip, trim, teks, rasio layar, filter, kecepatan, volume, serta ekspor tanpa watermark.</p><p>Belum tersedia: subtitle AI, hapus background, keyframe, transisi, dan keseluruhan fitur desktop. Video diproses di perangkat dan tidak diunggah ke server.</p><p>MP4/WebM, codec, dan audio bergantung dukungan browser. Chrome atau Edge terbaru disarankan. Jangan tutup tab sebelum video hasil ekspor selesai disimpan.</p><div class="about-links"><a href="https://github.com/solihunas/cancut/tree/main/docs/editor" target="_blank" rel="noopener">Kode versi web</a><a href="https://github.com/thumanggors/cancut" target="_blank" rel="noopener">CanCut asli</a><a href="./LICENSE.txt" target="_blank" rel="noopener">Lisensi GPL-3.0</a></div></dialog>
+<div id="toast" class="toast" role="status" hidden></div>
+<noscript><div class="noscript">Aktifkan JavaScript untuk menjalankan editor video ini.</div></noscript>
+</body>
+</html>

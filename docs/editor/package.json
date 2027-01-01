@@ -1,0 +1,10 @@
+{
+  "name": "cancut-web-ipi",
+  "private": true,
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "test": "node --test test/core.test.js",
+    "check": "node --check app.js && node --check core.js"
+  }
+}
